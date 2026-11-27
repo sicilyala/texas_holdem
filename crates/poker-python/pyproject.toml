@@ -1,0 +1,14 @@
+[build-system]
+requires = ["maturin>=1.8,<2"]
+build-backend = "maturin"
+
+[project]
+name = "poker-engine"
+version = "0.1.0"
+requires-python = ">=3.11,<3.12"
+
+[tool.maturin]
+bindings = "pyo3"
+module-name = "poker_engine"
+features = ["pyo3/extension-module"]
+locked = true

@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://texas-holdem.local/schemas/health.schema.json",
+  "title": "HealthStatus",
+  "description": "Response payload for GET /api/health",
+  "type": "object",
+  "required": [
+    "protocol_version"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "protocol_version": {
+      "type": "integer",
+      "minimum": 1
+    }
+  }
+}

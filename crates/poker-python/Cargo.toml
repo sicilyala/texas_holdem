@@ -1,0 +1,12 @@
+[package]
+name = "poker-python"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "poker_engine"
+crate-type = ["cdylib"]
+
+[dependencies]
+poker-core.workspace = true
+pyo3 = "0.23.5"

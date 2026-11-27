@@ -1,0 +1,12 @@
+[workspace]
+members = ["crates/poker-core", "crates/poker-server", "crates/poker-python"]
+default-members = ["crates/poker-core", "crates/poker-server"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+[workspace.dependencies]
+poker-core = { path = "crates/poker-core" }
+serde = { version = "1", features = ["derive"] }

@@ -1,0 +1,20 @@
+# Rust
+/target
+
+# Web
+web/node_modules/
+web/dist/
+
+# Python / RL
+rl/.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+
+# Artifacts & outputs
+models
+output
+
+# OS / Editor
+.DS_Store
