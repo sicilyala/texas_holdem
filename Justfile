@@ -21,10 +21,10 @@ setup-train:
 
 # Run services and smoke checks
 server:
-    cargo run --locked -p poker-server
+    bash script/crates/poker_server/start_server.sh
 
 web:
-    npm --prefix web run dev
+    bash script/web/poker_table/start_web.sh
 
 smoke-python:
     cd rl && uv run --locked --no-sync python -m poker_rl.smoke

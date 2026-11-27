@@ -17,3 +17,4 @@ Polyglot monorepo for a Texas Hold'em game engine, server, web UI, and reinforce
 - Python `3.11.x` (configured in `rl/.python-version`), managed by `uv`.
 - Node.js `22.x` (`>=22.12`, configured in `web/.nvmrc`), managed by `npm`.
 - `just`: for the management of dependencies and tools across different languages; `Justfile`.
+- Test tools: `pytest` for Python, `Vitest` for TypeScript, `Cargo Test` for Rust.

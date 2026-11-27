@@ -27,4 +27,4 @@ dev = [
 packages = ["src/poker_rl"]
 
 [tool.pytest.ini_options]
-testpaths = ["test"]
+testpaths = ["tests"]

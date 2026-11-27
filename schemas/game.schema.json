@@ -1,0 +1,661 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://texas-holdem.local/schemas/game.schema.json",
+  "title": "Poker game protocol version 1",
+  "anyOf": [
+    { "$ref": "#/$defs/Create" },
+    { "$ref": "#/$defs/Join" },
+    { "$ref": "#/$defs/Start" },
+    { "$ref": "#/$defs/SeatReceipt" },
+    { "$ref": "#/$defs/StartReceipt" },
+    { "$ref": "#/$defs/GameView" },
+    { "$ref": "#/$defs/HandHistory" },
+    { "$ref": "#/$defs/ClientMessage" },
+    { "$ref": "#/$defs/ServerMessage" }
+  ],
+  "$defs": {
+    "Ruleset": { "const": "NLHE-ST-FIXED-v1.0.0" },
+    "Seat": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 8
+    },
+    "Chips": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 90000
+    },
+    "HandId": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "AttemptId": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "Version": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "Street": {
+      "enum": ["preflop", "flop", "turn", "river", "showdown"]
+    },
+    "Card": {
+      "type": "string",
+      "pattern": "^[2-9TJQKA][shdc]$"
+    },
+    "RequestId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "JoinRequestId": {
+      "type": "string",
+      "pattern": "^[0-9a-fA-F]{32,128}$"
+    },
+    "SeatToken": {
+      "type": "string",
+      "minLength": 1
+    },
+    "GameId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "Create": {
+      "type": "object",
+      "properties": {
+        "request_id": { "$ref": "#/$defs/JoinRequestId" },
+        "player_count": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 9
+        }
+      },
+      "required": ["request_id"],
+      "additionalProperties": false
+    },
+    "Join": {
+      "type": "object",
+      "properties": {
+        "request_id": { "$ref": "#/$defs/JoinRequestId" }
+      },
+      "required": ["request_id"],
+      "additionalProperties": false
+    },
+    "Start": {
+      "type": "object",
+      "properties": {
+        "request_id": { "$ref": "#/$defs/RequestId" }
+      },
+      "required": ["request_id"],
+      "additionalProperties": false
+    },
+    "SeatReceipt": {
+      "type": "object",
+      "properties": {
+        "game_id": { "$ref": "#/$defs/GameId" },
+        "seat_id": { "$ref": "#/$defs/Seat" },
+        "seat_token": { "$ref": "#/$defs/SeatToken" }
+      },
+      "required": ["game_id", "seat_id", "seat_token"],
+      "additionalProperties": false
+    },
+    "StartReceipt": {
+      "type": "object",
+      "properties": {
+        "game_id": { "$ref": "#/$defs/GameId" },
+        "state_version": { "$ref": "#/$defs/Version" }
+      },
+      "required": ["game_id", "state_version"],
+      "additionalProperties": false
+    },
+    "Action": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "enum": ["FOLD", "CHECK", "CALL", "ALL_IN"]
+            }
+          },
+          "required": ["type"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "enum": ["BET_TO", "RAISE_TO"]
+            },
+            "amount": { "$ref": "#/$defs/Chips" }
+          },
+          "required": ["type", "amount"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "ActionSpec": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "enum": ["FOLD", "CHECK"]
+            }
+          },
+          "required": ["type"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "enum": ["CALL", "ALL_IN"]
+            },
+            "amount": { "$ref": "#/$defs/Chips" }
+          },
+          "required": ["type", "amount"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "enum": ["BET_TO", "RAISE_TO"]
+            },
+            "min_to": { "$ref": "#/$defs/Chips" },
+            "max_to": { "$ref": "#/$defs/Chips" }
+          },
+          "required": ["type", "min_to", "max_to"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "ClientMessage": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": { "const": "authenticate" },
+            "seat_token": { "$ref": "#/$defs/SeatToken" }
+          },
+          "required": ["type", "seat_token"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": { "const": "action" },
+            "request_id": { "$ref": "#/$defs/RequestId" },
+            "hand_id": { "$ref": "#/$defs/HandId" },
+            "attempt_id": { "$ref": "#/$defs/AttemptId" },
+            "street": { "$ref": "#/$defs/Street" },
+            "state_version": { "$ref": "#/$defs/Version" },
+            "action": { "$ref": "#/$defs/Action" }
+          },
+          "required": ["type", "request_id", "hand_id", "attempt_id", "street", "state_version", "action"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "SeatView": {
+      "type": "object",
+      "properties": {
+        "seat": { "$ref": "#/$defs/Seat" },
+        "start_stack": { "$ref": "#/$defs/Chips" },
+        "stack": { "$ref": "#/$defs/Chips" },
+        "street_paid": { "$ref": "#/$defs/Chips" },
+        "hand_paid": { "$ref": "#/$defs/Chips" },
+        "folded": {
+          "type": "boolean"
+        },
+        "all_in": {
+          "type": "boolean"
+        },
+        "rank": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "hole_cards": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": { "$ref": "#/$defs/Card" },
+              "minItems": 2,
+              "maxItems": 2
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": ["seat", "start_stack", "stack", "street_paid", "hand_paid", "folded", "all_in", "rank", "hole_cards"],
+      "additionalProperties": false
+    },
+    "PlayerView": {
+      "type": "object",
+      "properties": {
+        "ruleset_id": { "$ref": "#/$defs/Ruleset" },
+        "hand_id": { "$ref": "#/$defs/HandId" },
+        "attempt_id": { "$ref": "#/$defs/AttemptId" },
+        "street": { "$ref": "#/$defs/Street" },
+        "actor": {
+          "anyOf": [
+            { "$ref": "#/$defs/Seat" },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "champion": {
+          "anyOf": [
+            { "$ref": "#/$defs/Seat" },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "button": { "$ref": "#/$defs/Seat" },
+        "small_blind": { "$ref": "#/$defs/Seat" },
+        "big_blind": { "$ref": "#/$defs/Seat" },
+        "current_bet": { "$ref": "#/$defs/Chips" },
+        "last_full_raise": { "$ref": "#/$defs/Chips" },
+        "pot": { "$ref": "#/$defs/Chips" },
+        "board": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/Card" },
+          "minItems": 0,
+          "maxItems": 5
+        },
+        "seats": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/SeatView" },
+          "minItems": 2,
+          "maxItems": 9
+        },
+        "legal_actions": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ActionSpec" }
+        }
+      },
+      "required": ["ruleset_id", "hand_id", "attempt_id", "street", "actor", "champion", "button", "small_blind", "big_blind", "current_bet", "last_full_raise", "pot", "board", "seats", "legal_actions"],
+      "additionalProperties": false
+    },
+    "Player": {
+      "type": "object",
+      "properties": {
+        "seat_id": { "$ref": "#/$defs/Seat" },
+        "kind": {
+          "enum": ["human", "bot"]
+        },
+        "is_host": {
+          "type": "boolean"
+        }
+      },
+      "required": ["seat_id", "kind", "is_host"],
+      "additionalProperties": false
+    },
+    "GameView": {
+      "type": "object",
+      "properties": {
+        "game_id": { "$ref": "#/$defs/GameId" },
+        "protocol_version": { "const": 1 },
+        "ruleset_version": { "$ref": "#/$defs/Ruleset" },
+        "status": {
+          "enum": ["lobby", "active", "paused", "finished", "interrupted"]
+        },
+        "player_count": {
+          "type": "integer",
+          "minimum": 2,
+          "maximum": 9
+        },
+        "seat_id": { "$ref": "#/$defs/Seat" },
+        "players": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/Player" },
+          "minItems": 1,
+          "maxItems": 9
+        },
+        "state_version": { "$ref": "#/$defs/Version" },
+        "deadline_unix_ms": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "game": {
+          "anyOf": [
+            { "$ref": "#/$defs/PlayerView" },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": ["game_id", "protocol_version", "ruleset_version", "status", "player_count", "seat_id", "players", "state_version", "deadline_unix_ms", "game"],
+      "additionalProperties": false
+    },
+    "Pot": {
+      "type": "object",
+      "properties": {
+        "amount": { "$ref": "#/$defs/Chips" },
+        "eligible": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/Seat" }
+        },
+        "winners": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/Seat" }
+        },
+        "payouts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "seat": { "$ref": "#/$defs/Seat" },
+              "amount": { "$ref": "#/$defs/Chips" },
+              "odd_chip": {
+                "type": "boolean"
+              }
+            },
+            "required": ["seat", "amount", "odd_chip"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": ["amount", "eligible", "winners", "payouts"],
+      "additionalProperties": false
+    },
+    "Error": {
+      "type": "object",
+      "properties": {
+        "type": { "const": "error" },
+        "code": {
+          "type": "string",
+          "minLength": 1
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        },
+        "request_id": { "$ref": "#/$defs/RequestId" },
+        "legal_actions": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ActionSpec" }
+        }
+      },
+      "required": ["type", "code", "message"],
+      "additionalProperties": false
+    },
+    "HandHistory": {
+      "type": "object",
+      "properties": {
+        "game_id": { "$ref": "#/$defs/GameId" },
+        "hand_id": { "$ref": "#/$defs/HandId" },
+        "ruleset_version": { "$ref": "#/$defs/Ruleset" },
+        "events": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/PlayerEvent" }
+        }
+      },
+      "required": ["game_id", "hand_id", "ruleset_version", "events"],
+      "additionalProperties": false
+    },
+    "PlayerEvent": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": { "const": "hand_started" },
+            "hand_id": { "$ref": "#/$defs/HandId" },
+            "attempt_id": { "$ref": "#/$defs/AttemptId" },
+            "street": { "$ref": "#/$defs/Street" },
+            "ruleset_id": { "$ref": "#/$defs/Ruleset" },
+            "button": { "$ref": "#/$defs/Seat" },
+            "small_blind": { "$ref": "#/$defs/Seat" },
+            "big_blind": { "$ref": "#/$defs/Seat" },
+            "seats": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "seat": { "$ref": "#/$defs/Seat" },
+                  "start_stack": { "$ref": "#/$defs/Chips" },
+                  "blind_paid": { "$ref": "#/$defs/Chips" }
+                },
+                "required": ["seat", "start_stack", "blind_paid"],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": ["type", "hand_id", "attempt_id", "street", "ruleset_id", "button", "small_blind", "big_blind", "seats"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": { "const": "hole_cards" },
+            "hand_id": { "$ref": "#/$defs/HandId" },
+            "attempt_id": { "$ref": "#/$defs/AttemptId" },
+            "street": { "$ref": "#/$defs/Street" },
+            "seat": { "$ref": "#/$defs/Seat" },
+            "cards": {
+              "type": "array",
+              "items": { "$ref": "#/$defs/Card" },
+              "minItems": 2,
+              "maxItems": 2
+            }
+          },
+          "required": ["type", "hand_id", "attempt_id", "street", "seat", "cards"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": { "const": "action_taken" },
+            "hand_id": { "$ref": "#/$defs/HandId" },
+            "attempt_id": { "$ref": "#/$defs/AttemptId" },
+            "street": { "$ref": "#/$defs/Street" },
+            "seat": { "$ref": "#/$defs/Seat" },
+            "action": { "$ref": "#/$defs/Action" },
+            "timed_out": {
+              "type": "boolean"
+            },
+            "paid": { "$ref": "#/$defs/Chips" },
+            "street_paid": { "$ref": "#/$defs/Chips" },
+            "hand_paid": { "$ref": "#/$defs/Chips" },
+            "stack": { "$ref": "#/$defs/Chips" },
+            "current_bet": { "$ref": "#/$defs/Chips" },
+            "last_full_raise": { "$ref": "#/$defs/Chips" }
+          },
+          "required": ["type", "hand_id", "attempt_id", "street", "seat", "action", "timed_out", "paid", "street_paid", "hand_paid", "stack", "current_bet", "last_full_raise"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": { "const": "refund" },
+            "hand_id": { "$ref": "#/$defs/HandId" },
+            "attempt_id": { "$ref": "#/$defs/AttemptId" },
+            "street": { "$ref": "#/$defs/Street" },
+            "seat": { "$ref": "#/$defs/Seat" },
+            "amount": { "$ref": "#/$defs/Chips" }
+          },
+          "required": ["type", "hand_id", "attempt_id", "street", "seat", "amount"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": { "const": "board_dealt" },
+            "hand_id": { "$ref": "#/$defs/HandId" },
+            "attempt_id": { "$ref": "#/$defs/AttemptId" },
+            "street": { "$ref": "#/$defs/Street" },
+            "cards": {
+              "type": "array",
+              "items": { "$ref": "#/$defs/Card" },
+              "minItems": 1,
+              "maxItems": 3
+            }
+          },
+          "required": ["type", "hand_id", "attempt_id", "street", "cards"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": { "const": "cards_revealed" },
+            "hand_id": { "$ref": "#/$defs/HandId" },
+            "attempt_id": { "$ref": "#/$defs/AttemptId" },
+            "street": { "$ref": "#/$defs/Street" },
+            "players": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "seat": { "$ref": "#/$defs/Seat" },
+                  "cards": {
+                    "type": "array",
+                    "items": { "$ref": "#/$defs/Card" },
+                    "minItems": 2,
+                    "maxItems": 2
+                  }
+                },
+                "required": ["seat", "cards"],
+                "additionalProperties": false
+              },
+              "minItems": 2,
+              "maxItems": 9
+            }
+          },
+          "required": ["type", "hand_id", "attempt_id", "street", "players"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": { "const": "hand_settled" },
+            "hand_id": { "$ref": "#/$defs/HandId" },
+            "attempt_id": { "$ref": "#/$defs/AttemptId" },
+            "street": { "$ref": "#/$defs/Street" },
+            "pots": {
+              "type": "array",
+              "items": { "$ref": "#/$defs/Pot" }
+            },
+            "results": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "seat": { "$ref": "#/$defs/Seat" },
+                  "start_stack": { "$ref": "#/$defs/Chips" },
+                  "end_stack": { "$ref": "#/$defs/Chips" },
+                  "hand_paid": { "$ref": "#/$defs/Chips" },
+                  "net_change": {
+                    "type": "integer"
+                  },
+                  "rank": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": ["seat", "start_stack", "end_stack", "hand_paid", "net_change", "rank"],
+                "additionalProperties": false
+              }
+            },
+            "champion": {
+              "anyOf": [
+                { "$ref": "#/$defs/Seat" },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": ["type", "hand_id", "attempt_id", "street", "pots", "results", "champion"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": { "const": "hand_voided" },
+            "hand_id": { "$ref": "#/$defs/HandId" },
+            "attempt_id": { "$ref": "#/$defs/AttemptId" },
+            "street": { "$ref": "#/$defs/Street" },
+            "reason": {
+              "type": "string",
+              "minLength": 1
+            },
+            "restored_stacks": {
+              "type": "array",
+              "items": { "$ref": "#/$defs/Chips" },
+              "minItems": 2,
+              "maxItems": 9
+            }
+          },
+          "required": ["type", "hand_id", "attempt_id", "street", "reason", "restored_stacks"],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "ServerMessage": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": { "const": "snapshot" },
+            "view": { "$ref": "#/$defs/GameView" }
+          },
+          "required": ["type", "view"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": { "const": "ack" },
+            "request_id": { "$ref": "#/$defs/RequestId" },
+            "state_version": { "$ref": "#/$defs/Version" }
+          },
+          "required": ["type", "request_id", "state_version"],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": { "const": "events" },
+            "state_version": { "$ref": "#/$defs/Version" },
+            "events": {
+              "type": "array",
+              "items": { "$ref": "#/$defs/PlayerEvent" }
+            }
+          },
+          "required": ["type", "state_version", "events"],
+          "additionalProperties": false
+        },
+        { "$ref": "#/$defs/Error" }
+      ]
+    }
+  }
+}

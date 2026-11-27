@@ -1,26 +1,28 @@
-use std::net::SocketAddr;
+use std::env;
+use std::path::PathBuf;
 
-use axum::{Json, Router, routing::get};
-use poker_core::{HealthStatus, health};
+use poker_server::{router, store::Store};
 use tokio::net::TcpListener;
 
-async fn api_health() -> Json<HealthStatus> {
-    Json(health())
-}
-
 #[tokio::main]
-async fn main() {
-    let app = Router::new().route("/api/health", get(api_health));
-    let addr: SocketAddr = "127.0.0.1:3000"
-        .parse()
-        .expect("valid loopback socket address");
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let address = env::var("POKER_LISTEN_ADDR").unwrap_or_else(|_| "127.0.0.1:3000".into());
+    let listener = TcpListener::bind(address).await?;
+    let path = PathBuf::from(
+        env::var_os("POKER_DATABASE_PATH").unwrap_or_else(|| "output/poker.sqlite3".into()),
+    );
+    if let Some(parent) = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    {
+        std::fs::create_dir_all(parent)?;
+    }
+    let app = router(Store::open(path)?);
+    println!(
+        "poker-server listening on http://{}",
+        listener.local_addr()?
+    );
 
-    let listener = TcpListener::bind(addr)
-        .await
-        .expect("failed to bind TCP listener");
-    println!("poker-server listening on http://{addr}");
-
-    axum::serve(listener, app)
-        .await
-        .expect("server exited with error");
+    axum::serve(listener, app).await?;
+    Ok(())
 }
