@@ -52,6 +52,162 @@ fn act(game: &mut Game, action: Action) -> Transition {
         .unwrap_or_else(|err| panic!("seat {seat}, action {action:?}: {err}"))
 }
 
+#[test]
+fn test_hosted_hands_settle_before_next_deal_and_keep_the_chip_ledger() {
+    let settings = config();
+    let (mut game, _) = fixture_with_config(
+        &settings,
+        &[5000, 5000],
+        0,
+        "As 2c Ah 3d 5h Kd 8s 9c 7h Jd Ts Qc",
+    );
+    game.wait_for_host = true;
+    assert!(
+        game.observation(0)
+            .seats
+            .iter()
+            .all(|seat| seat.total_chips == 5000)
+    );
+    assert!(matches!(game.next_hand(), Err(GameError::IllegalAction)));
+    act(&mut game, Action::AllIn);
+    let settlement = act(&mut game, Action::Call);
+    let first = game.observation(0);
+    assert_eq!((first.hand_id, first.actor, first.pot), (1, None, 0));
+    assert!(game.awaiting_next_hand());
+    assert_eq!(
+        (
+            first.seats[0].stack,
+            first.seats[0].rebuy_total,
+            first.seats[0].total_chips
+        ),
+        (5000, 5000, 0)
+    );
+    assert_eq!(
+        (
+            first.seats[1].stack,
+            first.seats[1].rebuy_total,
+            first.seats[1].total_chips
+        ),
+        (10000, 0, 10000)
+    );
+    assert!(settlement.events.iter().any(|event| matches!(
+        &event.kind, PublicEventKind::HandSettled(HandSettlement { results, .. }) if results[0].end_stack == 0
+    )));
+    assert!(matches!(game.timeout(), Err(GameError::Finished)));
+
+    game.next_hand().unwrap();
+    let opening = game.observation(0);
+    assert_eq!(opening.hand_id, 2);
+    assert_eq!(opening.seats[0].start_stack, 5000);
+    assert_eq!(opening.seats[0].total_chips, 0);
+    assert_eq!(opening.small_blind, first.big_blind);
+    assert!(matches!(game.next_hand(), Err(GameError::IllegalAction)));
+
+    // Control the showdown for both branches without changing the starting balances.
+    for winner in 0..2 {
+        let mut next = game.clone();
+        for seat in &mut next.players {
+            seat.stack = seat.start_stack;
+        }
+        let prefix = if winner == next.big_blind {
+            "As 2c Ah 3d 5h Kd 8s 9c 7h Jd Ts Qc"
+        } else {
+            "2c As 3d Ah 5h Kd 8s 9c 7h Jd Ts Qc"
+        };
+        let mut deck: Vec<Card> = prefix
+            .split_whitespace()
+            .map(|card| card.parse().unwrap())
+            .collect();
+        let rest = ordered_deck()
+            .into_iter()
+            .filter(|card| !deck.contains(card))
+            .collect::<Vec<_>>();
+        deck.extend(rest);
+        next.deck = deck;
+        next.start_with_current_deck(&mut Transition::default())
+            .unwrap();
+        next.advance(next.big_blind, &mut Transition::default())
+            .unwrap();
+
+        if winner == 0 {
+            act(&mut next, Action::RaiseTo { amount: 2000 });
+            act(&mut next, Action::Call);
+            while next.actor().is_some() {
+                assert_eq!(next.observation(0).seats[0].total_chips, 0);
+                act(&mut next, Action::Check);
+            }
+        } else {
+            act(&mut next, Action::AllIn);
+            act(&mut next, Action::Call);
+        }
+        let settled = next.observation(0);
+        let seat = &settled.seats[0];
+        assert_eq!((settled.hand_id, settled.actor, settled.pot), (2, None, 0));
+        assert_eq!(
+            (seat.stack, seat.rebuy_total, seat.total_chips),
+            if winner == 0 {
+                (7000, 5000, 2000)
+            } else {
+                (5000, 10000, -5000)
+            }
+        );
+    }
+}
+
+#[test]
+fn test_ledger_keeps_unsettled_bets_and_voided_hands_in_holdings() {
+    let mut game = Game::new(&config(), 2, 7).unwrap();
+    act(&mut game, Action::Call);
+    let before = game.observation(0);
+    assert!(before.seats.iter().all(|seat| seat.total_chips == 5000));
+    game.void_hand("test redeal").unwrap();
+    assert!(
+        game.observation(0)
+            .seats
+            .iter()
+            .all(|seat| seat.total_chips == 5000)
+    );
+}
+
+#[test]
+fn test_showdown_ranks_a_shared_board_and_excludes_a_folded_seat() {
+    let (mut game, _) = fixture(
+        &[10_000; 4],
+        0,
+        "2s 3s 4s 5s 6d 7d 8d 9d 2c Ah Kh Qh 3c Jh 4c Th",
+    );
+    game.wait_for_host = true;
+    assert_eq!(game.actor(), Some(3));
+    act(&mut game, Action::Fold);
+    while let Some(seat) = game.actor() {
+        let action = if game.to_call(seat) > 0 {
+            Action::Call
+        } else {
+            Action::Check
+        };
+        act(&mut game, action);
+    }
+
+    let view = game.observation(0);
+    let showdown = view.settlement.as_ref().unwrap().showdown.as_slice();
+    let board = view.board;
+    assert_eq!(
+        showdown
+            .iter()
+            .map(|entry| (entry.seat, entry.place))
+            .collect::<Vec<_>>(),
+        [(0, 1), (1, 1), (2, 1)]
+    );
+    assert!(showdown.iter().all(|entry| {
+        entry.best_hand.cards == board.as_slice()
+            && entry.best_hand.rank.category == 8
+            && entry.best_hand.rank.tiebreak[0] == 14
+    }));
+    assert!(view.seats[3].hole_cards.is_none());
+    game.next_hand().unwrap();
+    assert!(game.observation(0).settlement.is_none());
+}
+
 fn flop(stacks_after_preflop: &[Chips]) -> Game {
     let stacks: Vec<_> = stacks_after_preflop
         .iter()
@@ -104,7 +260,9 @@ fn results(transition: &Transition, hand: u64) -> &[SeatResult] {
         .events
         .iter()
         .find_map(|event| match &event.kind {
-            PublicEventKind::HandSettled { results, .. } if event.hand_id == hand => {
+            PublicEventKind::HandSettled(HandSettlement { results, .. })
+                if event.hand_id == hand =>
+            {
                 Some(results.as_slice())
             }
             _ => None,
@@ -167,7 +325,7 @@ fn test_h09_p06_p07_uncontested_fold_separates_refund_and_payout() {
         .collect();
     assert!(matches!(first_hand.as_slice(), [
         PublicEventKind::ActionTaken { .. }, PublicEventKind::Refund { seat: 1, amount: 50 },
-        PublicEventKind::HandSettled { pots, .. }] if pots.len() == 1 && pots[0].amount == 100));
+        PublicEventKind::HandSettled(HandSettlement { pots, .. })] if pots.len() == 1 && pots[0].amount == 100));
     assert_eq!(
         results(&transition, 1)
             .iter()
@@ -362,7 +520,7 @@ fn test_a15_a16_a17_a18_a22_nominal_and_effective_short_blinds() {
         matches!(events.as_slice(), [PublicEventKind::HandStarted { .. },
         PublicEventKind::Refund { seat: 0, amount: 20 }, PublicEventKind::CardsRevealed { .. },
         PublicEventKind::BoardDealt { .. }, PublicEventKind::BoardDealt { .. }, PublicEventKind::BoardDealt { .. },
-        PublicEventKind::HandSettled { pots, .. }] if pots[0].amount == 60)
+        PublicEventKind::HandSettled(HandSettlement { pots, .. })] if pots[0].amount == 60)
     );
 }
 
@@ -431,7 +589,7 @@ fn test_o01_o02_o03_timeouts_and_all_in_eligibility() {
         .events
         .iter()
         .find_map(|e| match &e.kind {
-            PublicEventKind::HandSettled { pots, .. } => Some(pots),
+            PublicEventKind::HandSettled(HandSettlement { pots, .. }) => Some(pots),
             _ => None,
         })
         .unwrap();

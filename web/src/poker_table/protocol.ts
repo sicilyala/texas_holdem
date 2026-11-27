@@ -16,6 +16,10 @@ export interface Admission {
 export interface Seat {
   seat: number;
   stack: number;
+  start_stack: number;
+  hand_paid: number;
+  rebuy_total?: number;
+  total_chips?: number;
   street_paid: number;
   folded: boolean;
   all_in: boolean;
@@ -25,7 +29,7 @@ export interface Seat {
 
 export interface GameView {
   game_id: string;
-  status: "lobby" | "active" | "paused" | "finished" | "interrupted";
+  status: "lobby" | "active" | "between_hands" | "paused" | "finished" | "interrupted";
   player_count: number;
   seat_id: number;
   players: { seat_id: number; kind: "human" | "bot"; is_host: boolean }[];
@@ -44,6 +48,7 @@ export interface GameView {
     board: string[];
     seats: Seat[];
     legal_actions: ActionSpec[];
+    settlement?: HandSettlement | null;
   } | null;
 }
 
@@ -52,11 +57,17 @@ interface EventBase {
   attempt_id: number;
 }
 
-export type HandSettled = EventBase & {
-  type: "hand_settled";
+export interface HandSettlement {
   pots: { amount: number; payouts: { seat: number; amount: number }[] }[];
   results: { seat: number; net_change: number }[];
-};
+  showdown: {
+    seat: number;
+    place: number;
+    best_hand: { rank: { category: number; tiebreak: number[] }; cards: string[] };
+  }[];
+}
+
+export type HandSettled = EventBase & HandSettlement & { type: "hand_settled" };
 
 export type PlayerEvent = EventBase & (
   | { type: "action_taken"; seat: number; action: Action; timed_out: boolean }

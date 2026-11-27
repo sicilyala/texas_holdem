@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { api, gamePath, requestId } from "./protocol";
-import type { Action, ActionSpec, Admission, GameConfig, GameView, HandSettled, PlayerEvent, Seat, ServerMessage } from "./protocol";
+import type { Action, ActionSpec, Admission, GameConfig, GameView, HandSettled, HandSettlement, PlayerEvent, Seat, ServerMessage } from "./protocol";
 
 const labels: Record<Action["type"], string> = {
   FOLD: "弃牌", CHECK: "过牌", CALL: "跟注", ALL_IN: "全下", BET_TO: "下注至", RAISE_TO: "加注至",
@@ -9,6 +9,9 @@ const labels: Record<Action["type"], string> = {
 const streets = { preflop: "翻牌前", flop: "翻牌", turn: "转牌", river: "河牌", showdown: "摊牌" };
 const suits: Record<string, string> = { s: "♠", h: "♥", d: "♦", c: "♣" };
 const chips = (amount: number) => amount.toLocaleString("zh-CN");
+const signedChips = (amount: number) => amount > 0 ? "+" + chips(amount) : chips(amount);
+const balanceColor = (amount: number) => amount < 0 ? "ledger-negative" : amount > 0 ? "ledger-positive" : "";
+const handNames = ["高牌", "一对", "两对", "三条", "顺子", "同花", "葫芦", "四条", "同花顺"];
 const currentRoom = () => new URLSearchParams(location.search).get("game") ?? "";
 const storageKey = (id: string) => "poker-seat/" + id;
 const finished = (view: GameView) => view.status === "finished" || view.status === "interrupted";
@@ -35,38 +38,68 @@ function Card({ code, small = false }: { code?: string; small?: boolean }) {
 
 function SeatPanel({ seat, view }: { seat: Seat; view: GameView }) {
   const game = view.game!;
-  const mine = seat.seat === view.seat_id;
+  const ownSeat = seat.seat === view.seat_id;
   const acting = game.actor === seat.seat;
   const tags = [[game.button, "D"], [game.small_blind, "SB"], [game.big_blind, "BB"]] as const;
-  return <article className={"seat" + (mine ? " hero-seat" : "") + (acting ? " acting" : "") + (seat.rank && seat.rank > 1 ? " eliminated" : "")}>
-    <div className="seat-cards">
-      {seat.hole_cards ? seat.hole_cards.map((code) => <Card key={code} code={code} small={!mine} />)
-        : !seat.rank && !seat.folded && <><Card small /><Card small /></>}
+  const showBet = !game.settlement && view.status !== "finished" && seat.start_stack > 0;
+  const status = seat.folded ? "已弃牌" : seat.rank ? "第 " + seat.rank + " 名" : seat.all_in ? "全下" : "";
+  return <div className="seat-spot">
+    <article className={"seat" + (ownSeat ? " seat-own" : "") + (acting ? " acting" : "") + (seat.folded ? " folded" : "") + (seat.rank && seat.rank > 1 ? " eliminated" : "")}>
+      <div className="seat-name">
+        {tags.filter(([id]) => id === seat.seat).map(([, label]) => <span className="position" key={label}>{label}</span>)}
+        <span className="seat-label">{seatLabel(view, seat.seat)}</span>
+      </div>
+      <div className="seat-cards">
+        {!seat.folded && seat.hole_cards
+          ? seat.hole_cards.map((code) => <Card key={code} code={code} small={!ownSeat} />)
+          : seat.start_stack > 0 && <><Card small={!ownSeat} /><Card small={!ownSeat} /></>}
+      </div>
+      <strong className="seat-stack">{chips(seat.stack)}</strong>
+    </article>
+    <div className="seat-caption">
+      {showBet && <span>本轮 <strong>{chips(seat.street_paid)}</strong></span>}
+      {status && <span>{status}</span>}
     </div>
-    <div className="seat-info">
-      <div className="seat-name">{seatLabel(view, seat.seat)}{tags.filter(([id]) => id === seat.seat).map(([, label]) => <span className="position" key={label}>{label}</span>)}</div>
-      <strong>{chips(seat.stack)}</strong>
-      <small>{seat.rank ? "第 " + seat.rank + " 名" : seat.folded ? "已弃牌" : seat.all_in ? "全下" : seat.street_paid ? "本轮 " + chips(seat.street_paid) : "筹码"}</small>
-    </div>
-  </article>;
+  </div>;
+}
+
+function ShowdownPanel({ result, view, winners }: { result: HandSettlement; view: GameView; winners: string }) {
+  return <section className="showdown-panel" aria-labelledby="showdown-title">
+    <h2 id="showdown-title">牌力排名</h2>
+    {result.showdown.length ? <ul>{result.showdown.map(({ seat, place, best_hand }) => {
+      const { category, tiebreak } = best_hand.rank;
+      const handName = category === 8 && tiebreak[0] === 14 ? "皇家同花顺" : handNames[category];
+      const tied = result.showdown.some((other) => other.seat !== seat && other.place === place);
+      return <li key={seat}>
+        <div className="showdown-seat"><span>{tied ? "并列 " : ""}第 {place} 名</span><strong>{seatLabel(view, seat)}</strong></div>
+        <div className="showdown-combo">
+          <span>{handName}</span>
+          <div className="showdown-cards">{best_hand.cards.map((code) => <Card key={code} code={code} small />)}</div>
+        </div>
+      </li>;
+    })}</ul> : <p>{winners}直接获胜 · 未摊牌</p>}
+  </section>;
 }
 
 function ActionBar({ specs, locked, chipUnit, onAction }: { specs: ActionSpec[]; locked: boolean; chipUnit: number; onAction: (action: Action) => void }) {
   const raise = specs.find((spec) => "min_to" in spec);
+  const allIn = specs.find((spec) => spec.type === "ALL_IN");
   const [target, setTarget] = useState(raise ? String(raise.min_to) : "");
   const amount = Number(target);
   const valid = raise && Number.isInteger(amount) && amount >= raise.min_to && amount <= raise.max_to;
   return <div className="actions">
-    {specs.map((spec) => "min_to" in spec ? null :
-      <button className={spec.type === "ALL_IN" ? "outline-gold" : ""} key={spec.type} disabled={locked}
-        onClick={() => onAction({ type: spec.type })}>
+    {specs.map((spec) => "min_to" in spec || spec.type === "ALL_IN" ? null :
+      <button key={spec.type} disabled={locked} onClick={() => onAction({ type: spec.type })}>
         {labels[spec.type]}{"amount" in spec ? " " + chips(spec.amount) : ""}
       </button>)}
     {raise && <form className="raise" onSubmit={(event) => { event.preventDefault(); if (valid && !locked) onAction({ type: raise.type, amount }); }}>
-      <label><span className="sr-only">目标筹码</span><input type="number" value={target} onChange={(event) => setTarget(event.target.value)}
-        min={raise.min_to} max={raise.max_to} step={chipUnit} disabled={locked} /></label>
-      <button className="primary" disabled={locked || !valid}>{labels[raise.type]}</button>
+      <button type="submit" className="primary" disabled={locked || !valid}>{labels[raise.type]}</button>
+      <input type="number" aria-label="目标筹码" value={target} onChange={(event) => setTarget(event.target.value)}
+        min={raise.min_to} max={raise.max_to} step={chipUnit} disabled={locked} />
     </form>}
+    {allIn && "amount" in allIn && <button className="outline-gold" disabled={locked} onClick={() => onAction({ type: "ALL_IN" })}>
+      All-in {chips(allIn.amount)}
+    </button>}
   </div>;
 }
 
@@ -149,9 +182,14 @@ export function PokerTable() {
           setError("");
         } else if (message.type === "events") {
           const visible = message.events.filter((event) => ["action_taken", "refund", "hand_voided"].includes(event.type));
-          setEvents((previous) => [...visible.reverse(), ...previous].slice(0, 10));
+          if (visible.length) {
+            const newestHand = visible[visible.length - 1].hand_id;
+            const newestFirst = visible.reverse();
+            setEvents((previous) => [...newestFirst, ...previous].filter((event) => event.hand_id >= newestHand - 2));
+          }
           for (const event of message.events) if (event.type === "hand_settled") setSettlement(event);
         } else if (message.type === "error") {
+          if (message.code === "game_archived") terminal = true;
           sentAt.current = null;
           setPending(false);
           setError(message.message);
@@ -216,14 +254,17 @@ export function PokerTable() {
     finally { setBusy(false); }
   }
 
-  async function start() {
-    if (!admission) return;
-    const key = "start/" + admission.game_id;
+  async function start(restart = false) {
+    if (!admission || !view) return;
+    const operation = restart ? "restart" : "start";
+    const key = operation + "/" + admission.game_id + "/" + view.state_version;
     if (admissionRequest.current?.key !== key) admissionRequest.current = { key, id: requestId() };
     setBusy(true);
     setError("");
     try {
-      await api(gamePath(admission.game_id) + "/start", admission.seat_token, { request_id: admissionRequest.current.id });
+      const request_id = admissionRequest.current.id;
+      const body = restart ? { request_id, state_version: view.state_version } : { request_id };
+      await api(gamePath(admission.game_id) + "/" + operation, admission.seat_token, body);
       admissionRequest.current = null;
     } catch (problem) { setError((problem as Error).message); }
     finally { setBusy(false); }
@@ -257,8 +298,10 @@ export function PokerTable() {
   const remaining = deadline ? Math.max(0, Math.ceil((deadline - now) / 1000)) : 0;
   const yourTurn = view?.status === "active" && game?.actor === view.seat_id;
   const ownSeat = game?.seats.find((seat) => seat.seat === view?.seat_id);
-  const handNote = settlement && view && settlement.results.find((result) => result.seat === view.seat_id);
-  const wins = settlement && view ? [...new Set(settlement.pots.flatMap((pot) => pot.payouts.map((payout) => payout.seat)))]
+  const currentSettlement = game?.settlement;
+  const latestSettlement = currentSettlement ?? settlement;
+  const handNote = latestSettlement?.results.find((result) => result.seat === view?.seat_id);
+  const wins = latestSettlement && view ? [...new Set(latestSettlement.pots.flatMap((pot) => pot.payouts.map((payout) => payout.seat)))]
     .map((seat) => seatLabel(view, seat)).join("、") : "";
 
   return <main className="shell">
@@ -306,46 +349,79 @@ export function PokerTable() {
           ? <button className="primary" disabled={busy || !online} onClick={() => void start()}>开始游戏</button>
           : <p>等待房主点击开始游戏。</p>}
       </section> : game ? <>
-        <div className="table-meta">
-          <div><span>第 {game.hand_id} 手</span><span>{streets[game.street]}</span></div>
-          <span className={yourTurn ? "your-turn" : ""} role="status">
-            {view.status === "finished" ? "冠军 · " + seatLabel(view, game.champion!)
-              : view.status === "interrupted" ? "对局已中断"
-              : view.status === "paused" ? "牌桌暂停"
-              : !online ? "正在重连…"
-              : game.actor === null ? "等待结算"
-              : yourTurn ? "轮到你 · " + remaining + " 秒" : seatLabel(view, game.actor) + " 思考中"}
-          </span>
-        </div>
         <div className="game-layout">
-          <section className="table" aria-label="牌桌">
-            <div className="opponents">{game.seats.filter((seat) => seat.seat !== view.seat_id).map((seat) => <SeatPanel key={seat.seat} seat={seat} view={view} />)}</div>
-            <div className="board">
-              <div className="pot">底池 <strong>{chips(game.pot)}</strong></div>
-              <div className="board-cards" aria-label="公共牌">
-                {Array.from({ length: 5 }, (_, index) => game.board[index] ? <Card key={index} code={game.board[index]} /> : <span className="card empty" key={index} aria-hidden="true" />)}
+          <div className="table-meta">
+            <div><span>第 {game.hand_id} 手</span><span>{streets[game.street]}</span></div>
+            <span className={yourTurn ? "your-turn" : ""} role="status">
+              {view.status === "finished" ? "冠军 · " + seatLabel(view, game.champion!)
+                : view.status === "interrupted" ? "对局已中断"
+                : view.status === "paused" ? "牌桌暂停"
+                : !online ? "正在重连…"
+                : view.status === "between_hands" ? "本手已结算"
+                : game.actor === null ? "等待结算"
+                : yourTurn ? "轮到你 · " + remaining + " 秒" : seatLabel(view, game.actor) + " 思考中"}
+            </span>
+          </div>
+          <div className="table-column">
+            <section className="table" aria-label="牌桌">
+              <div className="opponents">{game.seats.filter((seat) => seat.seat !== view.seat_id).map((seat) => <SeatPanel key={seat.seat} seat={seat} view={view} />)}</div>
+              <div className="board">
+                <div className="board-cards" aria-label="公共牌">
+                  {Array.from({ length: 5 }, (_, index) => game.board[index] ? <Card key={index} code={game.board[index]} /> : <span className="card empty" key={index} aria-hidden="true" />)}
+                </div>
+                <div className="pot"><span>底池</span><strong>{chips(game.pot)}</strong></div>
               </div>
+              {ownSeat && <SeatPanel seat={ownSeat} view={view} />}
+            </section>
+            <div className="action-dock">
+              {game.legal_actions.length > 0 && view.status === "active"
+                ? config && <ActionBar chipUnit={config.chip_unit} key={view.state_version} specs={game.legal_actions} locked={!online || pending || remaining === 0} onAction={act} />
+                : view.status === "between_hands" ? <div className="next-hand">
+                  {view.players.find((player) => player.seat_id === view.seat_id)?.is_host
+                    ? <button className="primary" disabled={busy || !online} onClick={() => void start(true)}>再来一局</button>
+                    : <p>等待房主点击“再来一局”。</p>}
+                </div>
+                  : <p>{view.status === "finished" ? "本场比赛已结束。" : view.status === "interrupted" ? "可返回大厅创建新对局。" : "请等待下一次行动。"}</p>}
             </div>
-            {ownSeat && <SeatPanel seat={ownSeat} view={view} />}
-          </section>
+          </div>
           <aside className="hand-log">
             <h2>牌局记录</h2>
-            {settlement && handNote && <div className="settlement">
-              <small>第 {settlement.hand_id} 手结算</small>
+            {handNote && <div className="settlement">
+              <small>第 {currentSettlement ? game.hand_id : settlement?.hand_id} 手结算</small>
               <strong>{wins || "底池已结算"}</strong>
-              <span>你的净变化 {handNote.net_change > 0 ? "+" : ""}{chips(handNote.net_change)}</span>
+              <span>你的净变化 {signedChips(handNote.net_change)}</span>
             </div>}
-            {events.length ? <ul>{events.map((event, index) => <li key={index}><small>第 {event.hand_id} 手</small>
+            {events.length ? <ul>{events.map((event, index) => <li key={index}
+              className={index > 0 && events[index - 1].hand_id !== event.hand_id ? "hand-divider" : undefined}><small>第 {event.hand_id} 手</small>
               {event.type === "action_taken" ? seatLabel(view, event.seat) + " · " + labels[event.action.type]
                 + ("amount" in event.action ? " " + chips(event.action.amount) : "") + (event.timed_out ? "（超时）" : "")
                 : event.type === "refund" ? seatLabel(view, event.seat) + " · 退回 " + chips(event.amount) : "本手作废，重新发牌"}
             </li>)}</ul> : <p>玩家行动会显示在这里。</p>}
           </aside>
         </div>
-        <div className="action-dock">
-          {game.legal_actions.length > 0 && view.status === "active"
-            ? config && <ActionBar chipUnit={config.chip_unit} key={view.state_version} specs={game.legal_actions} locked={!online || pending || remaining === 0} onAction={act} />
-            : <p>{view.status === "finished" ? "本场比赛已结束。" : view.status === "interrupted" ? "可返回大厅创建新对局。" : "请等待下一次行动。"}</p>}
+        <div className="result-panels">
+          <section className="chip-ledger" aria-labelledby="chip-ledger-title">
+            <h2 id="chip-ledger-title">筹码记录</h2>
+            <div className="ledger-scroll">
+              <table>
+                <thead><tr><th scope="col">玩家</th><th scope="col">可用筹码</th><th scope="col">累计补发</th><th scope="col">总筹码</th><th scope="col">本局输赢</th></tr></thead>
+                <tbody>{game.seats.map((seat) => {
+                  // Archived v1.0 tables predate rebuys; their starting table total was fixed.
+                  const total = seat.total_chips ?? seat.stack + (view.status === "finished" ? 0 : seat.hand_paid)
+                    - game.seats.reduce((sum, player) => sum + player.start_stack, 0) / game.seats.length;
+                  const net = currentSettlement?.results.find((result) => result.seat === seat.seat)?.net_change ?? 0;
+                  return <tr key={seat.seat} className={seat.seat === view.seat_id ? "ledger-self" : ""}>
+                    <th scope="row">{seatLabel(view, seat.seat)}{view.players.find((player) => player.seat_id === seat.seat)?.is_host && <small>房主</small>}</th>
+                    <td>{chips(seat.stack)}</td>
+                    <td>{chips(seat.rebuy_total ?? 0)}</td>
+                    <td className={balanceColor(total)}>{chips(total)}</td>
+                    <td className={balanceColor(net)}>{signedChips(net)}</td>
+                  </tr>;
+                })}</tbody>
+              </table>
+            </div>
+          </section>
+          {currentSettlement && <ShowdownPanel result={currentSettlement} view={view} winners={wins} />}
         </div>
       </> : <p role="status">牌桌已中断，可返回大厅创建新对局。</p>}
   </main>;

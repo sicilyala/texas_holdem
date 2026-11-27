@@ -12,6 +12,7 @@ use crate::store::HistoryWrite;
 pub(crate) enum Status {
     Lobby,
     Active,
+    BetweenHands,
     Paused,
     Finished,
 }
@@ -21,8 +22,18 @@ impl Status {
         match self {
             Self::Lobby => "lobby",
             Self::Active => "active",
+            Self::BetweenHands => "between_hands",
             Self::Paused => "paused",
             Self::Finished => "finished",
+        }
+    }
+
+    pub(crate) fn storage_name(self) -> &'static str {
+        // A table remains open between hands. The archive marks it interrupted on service restart.
+        if self == Self::BetweenHands {
+            "active"
+        } else {
+            self.name()
         }
     }
 }
@@ -144,7 +155,11 @@ impl Table {
                 self.config.action_timeout_seconds,
             )));
         } else {
-            self.status = Status::Finished;
+            self.status = if self.game.as_ref().is_some_and(Game::awaiting_next_hand) {
+                Status::BetweenHands
+            } else {
+                Status::Finished
+            };
             self.deadline = None;
         }
         self.fault = None;

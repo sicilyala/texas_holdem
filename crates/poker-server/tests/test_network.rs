@@ -177,7 +177,188 @@ fn validate(definition: &str, instance: &Value) {
 }
 
 #[tokio::test]
-async fn test_o03_o04_o05_two_clients_play_to_champion_and_replay_action() {
+async fn test_host_deals_next_hand_after_atomic_settlement_and_refill() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("restart.sqlite3");
+    let server = Server::spawn(&path);
+    let host = create(&server, &"c".repeat(32), Some(2)).await;
+    let id = host["game_id"].as_str().unwrap();
+    let host_token = host["seat_token"].as_str().unwrap();
+    let route = format!("/api/games/{id}");
+    let (_, guest) = server
+        .http(
+            "POST",
+            &format!("{route}/join"),
+            None,
+            json!({"request_id":"d".repeat(32)}),
+        )
+        .await;
+    let guest_token = guest["seat_token"].as_str().unwrap();
+    start(&server, &route, host_token, "start").await;
+    let restart_route = format!("{route}/restart");
+    let active_version = server
+        .http("GET", &route, Some(host_token), Value::Null)
+        .await
+        .1["state_version"]
+        .clone();
+    let premature = json!({"request_id":"too-soon","state_version":active_version});
+    assert_eq!(
+        server
+            .http("POST", &restart_route, Some(host_token), premature)
+            .await
+            .0,
+        409
+    );
+    let (host_socket, host_view) = server.connect(id, host_token).await;
+    let (guest_socket, guest_view) = server.connect(id, guest_token).await;
+    let mut sockets = [host_socket, guest_socket];
+    let mut views = [host_view, guest_view];
+    for turn in 0..128 {
+        if views[0]["status"] == "between_hands" {
+            break;
+        }
+        let seat = views[0]["game"]["actor"].as_u64().unwrap() as usize;
+        let legal = views[seat]["game"]["legal_actions"].as_array().unwrap();
+        let kind = if legal.iter().any(|a| a["type"] == "ALL_IN") {
+            "ALL_IN"
+        } else if legal.iter().any(|a| a["type"] == "CALL") {
+            "CALL"
+        } else {
+            "CHECK"
+        };
+        send(
+            &mut sockets[seat],
+            action(&views[seat], &format!("all-in-{turn}"), kind),
+        )
+        .await;
+        receive(&mut sockets[seat], "ack").await;
+        for (seat, socket) in sockets.iter_mut().enumerate() {
+            views[seat] = receive(socket, "snapshot").await["view"].clone();
+        }
+    }
+    let before = views[0].clone();
+    validate("GameView", &before);
+    assert_eq!(before["status"], "between_hands");
+    assert_eq!(before["game"]["hand_id"], 1);
+    assert_eq!(before["game"]["pot"], 0);
+    assert!(before["deadline_unix_ms"].is_null());
+    let settlement = &before["game"]["settlement"];
+    assert_eq!(settlement["showdown"].as_array().unwrap().len(), 2);
+    for (seat, result) in settlement["results"].as_array().unwrap().iter().enumerate() {
+        assert_eq!(result["seat"], seat);
+        let stack = &before["game"]["seats"][seat];
+        assert_eq!(
+            result["net_change"],
+            stack["stack"].as_i64().unwrap() - stack["rebuy_total"].as_i64().unwrap() - 5000
+        );
+    }
+    let mut stacks = before["game"]["seats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|seat| {
+            (
+                seat["stack"].as_u64().unwrap(),
+                seat["rebuy_total"].as_u64().unwrap(),
+                seat["total_chips"].as_i64().unwrap(),
+            )
+        })
+        .collect::<Vec<_>>();
+    stacks.sort_unstable();
+    // The board can tie. In either outcome the same hand must settle and stop.
+    assert!(
+        stacks == vec![(5000, 5000, 0), (10000, 0, 10000)] || stacks == vec![(5000, 0, 5000); 2]
+    );
+    let restart_body = json!({"request_id":"restart-once","state_version":before["state_version"]});
+    // A refreshed client must still subscribe to the next hand on this table.
+    sockets[1].close(None).await.unwrap();
+    let (reconnected, refreshed) = server.connect(id, guest_token).await;
+    sockets[1] = reconnected;
+    assert_eq!(refreshed["game"]["settlement"], *settlement);
+    let history_route = format!("{route}/hands/{}", before["game"]["hand_id"]);
+    let history = server
+        .http("GET", &history_route, Some(host_token), Value::Null)
+        .await;
+    assert_eq!(
+        server
+            .http(
+                "POST",
+                &restart_route,
+                Some(guest_token),
+                restart_body.clone()
+            )
+            .await
+            .0,
+        403
+    );
+    assert_eq!(
+        server
+            .http("POST", &restart_route, None, restart_body.clone())
+            .await
+            .0,
+        401
+    );
+    let receipt = server
+        .http(
+            "POST",
+            &restart_route,
+            Some(host_token),
+            restart_body.clone(),
+        )
+        .await;
+    assert_eq!(receipt.0, 200, "{}", receipt.1);
+    for (seat, socket) in sockets.iter_mut().enumerate() {
+        views[seat] = receive(socket, "snapshot").await["view"].clone();
+        validate("GameView", &views[seat]);
+        assert_eq!(views[seat]["status"], "active");
+        assert_eq!(views[seat]["players"], before["players"]);
+    }
+    let after = &views[0];
+    assert_eq!(after["game"]["hand_id"], 2);
+    assert!(after["game"]["settlement"].is_null());
+    for seat in 0..2 {
+        let old = &before["game"]["seats"][seat];
+        let new = &after["game"]["seats"][seat];
+        assert_eq!(
+            new["stack"].as_u64().unwrap() + new["hand_paid"].as_u64().unwrap(),
+            old["stack"].as_u64().unwrap()
+        );
+        assert_eq!(new["rebuy_total"], old["rebuy_total"]);
+        assert_eq!(new["total_chips"], old["total_chips"]);
+    }
+    assert_eq!(
+        server
+            .http("POST", &restart_route, Some(host_token), restart_body)
+            .await,
+        receipt
+    );
+    assert_eq!(
+        server
+            .http("GET", &route, Some(host_token), Value::Null)
+            .await
+            .1,
+        *after
+    );
+    assert_eq!(
+        server
+            .http("GET", &history_route, Some(host_token), Value::Null)
+            .await,
+        history
+    );
+    sockets[0].close(None).await.unwrap();
+    sockets[1].close(None).await.unwrap();
+    drop(server);
+    let server = Server::spawn(&path);
+    let archived = server
+        .http("GET", &route, Some(host_token), Value::Null)
+        .await
+        .1;
+    assert_eq!(archived["status"], "interrupted");
+    assert_eq!(archived["game"]["seats"], after["game"]["seats"]);
+}
+
+#[tokio::test]
+async fn test_o03_o04_o05_two_clients_settle_a_hand_and_replay_action() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("play.sqlite3");
     let server = Server::spawn(&path);
@@ -257,9 +438,9 @@ async fn test_o03_o04_o05_two_clients_play_to_champion_and_replay_action() {
         assert_eq!(deals[0]["cards"], view["game"]["seats"][seat]["hole_cards"]);
     }
 
-    for hand_number in 0..16 {
+    {
         let actor = views[0]["game"]["actor"].as_u64().unwrap() as usize;
-        if hand_number == 0 {
+        {
             let mut under_raise = action(&views[actor], "below-minimum", "RAISE_TO");
             under_raise["action"]["amount"] = json!(24);
             send(&mut sockets[actor], under_raise).await;
@@ -277,18 +458,18 @@ async fn test_o03_o04_o05_two_clients_play_to_champion_and_replay_action() {
                     })
             );
         }
-        let request = action(&views[actor], &format!("shove-{hand_number}"), "ALL_IN");
+        let request = action(&views[actor], "shove-0", "ALL_IN");
         validate("ClientMessage", &request);
         send(&mut sockets[actor], request.clone()).await;
         let receipt = receive(&mut sockets[actor], "ack").await;
         validate("ServerMessage", &receipt);
-        if hand_number == 0 {
+        {
             send(&mut sockets[actor], request.clone()).await;
         }
         for (index, socket) in sockets.iter_mut().enumerate() {
             views[index] = receive(socket, "snapshot").await["view"].clone();
         }
-        if hand_number == 0 {
+        {
             assert_eq!(receive(&mut sockets[actor], "ack").await, receipt);
             let mut conflict = request;
             conflict["action"]["type"] = json!("CALL");
@@ -316,7 +497,7 @@ async fn test_o03_o04_o05_two_clients_play_to_champion_and_replay_action() {
         }
 
         let actor = 1 - actor;
-        if hand_number == 0 {
+        {
             let mut malformed = action(&views[actor], "invalid-amount", "CALL");
             malformed["action"]["amount"] = json!(-1);
             send(&mut sockets[actor], malformed).await;
@@ -325,11 +506,7 @@ async fn test_o03_o04_o05_two_clients_play_to_champion_and_replay_action() {
                 "invalid_request"
             );
         }
-        send(
-            &mut sockets[actor],
-            action(&views[actor], &format!("call-{hand_number}"), "CALL"),
-        )
-        .await;
+        send(&mut sockets[actor], action(&views[actor], "call-0", "CALL")).await;
         receive(&mut sockets[actor], "ack").await;
         let events = receive(&mut sockets[actor], "events").await;
         validate("ServerMessage", &events);
@@ -353,19 +530,16 @@ async fn test_o03_o04_o05_two_clients_play_to_champion_and_replay_action() {
             .unwrap();
         assert!(revealed < board && board < settled);
         for (index, socket) in sockets.iter_mut().enumerate() {
-            if hand_number == 0 && index != actor {
+            if index != actor {
                 let token = [host_token, guest_token][index];
                 (*socket, views[index]) = server.connect(game_id, token).await;
             } else {
                 views[index] = receive(socket, "snapshot").await["view"].clone();
             }
         }
-        if views[0]["status"] == "finished" {
-            break;
-        }
     }
-    assert_eq!(views[0]["status"], "finished");
-    assert!(views[0]["game"]["champion"].is_u64());
+    assert_eq!(views[0]["status"], "between_hands");
+    assert_eq!(views[0]["game"]["hand_id"], 1);
     let (status, history) = server
         .http("GET", &history_route, Some(host_token), Value::Null)
         .await;
@@ -380,7 +554,7 @@ async fn test_o03_o04_o05_two_clients_play_to_champion_and_replay_action() {
             .http("GET", &route, Some(host_token), Value::Null)
             .await
             .1["status"],
-        "finished"
+        "interrupted"
     );
     assert_eq!(
         restarted

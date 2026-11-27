@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use tokio::sync::broadcast::error::RecvError;
 use tokio::time::Instant;
 
-use protocol::{ClientFrame, Create, Failure, RequestId};
+use protocol::{ClientFrame, Create, Failure, NextHand, RequestId};
 use session::Service;
 use store::Store;
 
@@ -32,6 +32,7 @@ pub fn router(store: Store, config: poker_core::GameConfig) -> Router {
         .route("/api/games", post(create))
         .route("/api/games/{id}/join", post(join))
         .route("/api/games/{id}/start", post(start))
+        .route("/api/games/{id}/restart", post(restart))
         .route("/api/games/{id}", get(view))
         .route("/api/games/{id}/hands/{hand_id}", get(history))
         .route("/ws/games/{id}", get(connect))
@@ -95,6 +96,19 @@ async fn start(
     let token = credential(&headers)?;
     let Json(request) = body.map_err(|_| Failure::bad_request())?;
     blocking(move || service.start(&id, &token, request))
+        .await
+        .map(Json)
+}
+
+async fn restart(
+    State(service): State<Service>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    body: Body<NextHand>,
+) -> Result<Json<Value>, Failure> {
+    let token = credential(&headers)?;
+    let Json(request) = body.map_err(|_| Failure::bad_request())?;
+    blocking(move || service.restart(&id, &token, request))
         .await
         .map(Json)
 }

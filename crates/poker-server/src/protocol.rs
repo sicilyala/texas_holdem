@@ -27,6 +27,13 @@ pub(crate) struct RequestId {
     pub request_id: String,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct NextHand {
+    pub request_id: String,
+    pub state_version: u64,
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Play {

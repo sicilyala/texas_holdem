@@ -7,6 +7,7 @@
     { "$ref": "#/$defs/Create" },
     { "$ref": "#/$defs/Join" },
     { "$ref": "#/$defs/Start" },
+    { "$ref": "#/$defs/NextHand" },
     { "$ref": "#/$defs/SeatReceipt" },
     { "$ref": "#/$defs/StartReceipt" },
     { "$ref": "#/$defs/GameView" },
@@ -67,7 +68,7 @@
       ],
       "additionalProperties": false
     },
-    "Ruleset": { "const": "NLHE-ST-FIXED-v1.0.0" },
+    "Ruleset": { "enum": ["NLHE-ST-FIXED-v1.0.0", "NLHE-ST-FIXED-v1.1.0", "NLHE-ST-FIXED-v1.2.0"] },
     "Seat": {
       "type": "integer",
       "minimum": 0
@@ -139,6 +140,15 @@
         "request_id": { "$ref": "#/$defs/RequestId" }
       },
       "required": ["request_id"],
+      "additionalProperties": false
+    },
+    "NextHand": {
+      "type": "object",
+      "properties": {
+        "request_id": { "$ref": "#/$defs/RequestId" },
+        "state_version": { "$ref": "#/$defs/Version" }
+      },
+      "required": ["request_id", "state_version"],
       "additionalProperties": false
     },
     "SeatReceipt": {
@@ -255,6 +265,8 @@
         "seat": { "$ref": "#/$defs/Seat" },
         "start_stack": { "$ref": "#/$defs/Chips" },
         "stack": { "$ref": "#/$defs/Chips" },
+        "rebuy_total": { "$ref": "#/$defs/Chips" },
+        "total_chips": { "type": "integer" },
         "street_paid": { "$ref": "#/$defs/Chips" },
         "hand_paid": { "$ref": "#/$defs/Chips" },
         "folded": {
@@ -288,7 +300,91 @@
           ]
         }
       },
-      "required": ["seat", "start_stack", "stack", "street_paid", "hand_paid", "folded", "all_in", "rank", "hole_cards"],
+      "required": ["seat", "start_stack", "stack", "rebuy_total", "total_chips", "street_paid", "hand_paid", "folded", "all_in", "rank", "hole_cards"],
+      "additionalProperties": false
+    },
+    "HandSettlement": {
+      "type": "object",
+      "properties": {
+        "pots": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/Pot" }
+        },
+        "results": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "seat": { "$ref": "#/$defs/Seat" },
+              "start_stack": { "$ref": "#/$defs/Chips" },
+              "end_stack": { "$ref": "#/$defs/Chips" },
+              "hand_paid": { "$ref": "#/$defs/Chips" },
+              "net_change": {
+                "type": "integer"
+              },
+              "rank": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": ["seat", "start_stack", "end_stack", "hand_paid", "net_change", "rank"],
+            "additionalProperties": false
+          }
+        },
+        "champion": {
+          "anyOf": [
+            { "$ref": "#/$defs/Seat" },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "showdown": { "type": "array", "items": { "$ref": "#/$defs/ShowdownResult" } }
+      },
+      "required": ["pots", "results", "champion"]
+    },
+    "ShowdownResult": {
+      "type": "object",
+      "properties": {
+        "seat": { "$ref": "#/$defs/Seat" },
+        "place": { "type": "integer", "minimum": 1 },
+        "best_hand": {
+          "type": "object",
+          "properties": {
+            "rank": {
+              "type": "object",
+              "properties": {
+                "category": { "type": "integer", "minimum": 0, "maximum": 8 },
+                "tiebreak": {
+                  "type": "array",
+                  "items": { "type": "integer", "minimum": 0, "maximum": 14 },
+                  "minItems": 5,
+                  "maxItems": 5
+                }
+              },
+              "required": ["category", "tiebreak"],
+              "additionalProperties": false
+            },
+            "cards": {
+              "type": "array",
+              "items": { "$ref": "#/$defs/Card" },
+              "minItems": 5,
+              "maxItems": 5,
+              "uniqueItems": true
+            }
+          },
+          "required": ["rank", "cards"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["seat", "place", "best_hand"],
       "additionalProperties": false
     },
     "PlayerView": {
@@ -334,6 +430,12 @@
         "legal_actions": {
           "type": "array",
           "items": { "$ref": "#/$defs/ActionSpec" }
+        },
+        "settlement": {
+          "anyOf": [
+            { "$ref": "#/$defs/HandSettlement", "unevaluatedProperties": false },
+            { "type": "null" }
+          ]
         }
       },
       "required": ["ruleset_id", "hand_id", "attempt_id", "street", "actor", "champion", "button", "small_blind", "big_blind", "current_bet", "last_full_raise", "pot", "board", "seats", "legal_actions"],
@@ -360,7 +462,7 @@
         "protocol_version": { "const": 1 },
         "ruleset_version": { "$ref": "#/$defs/Ruleset" },
         "status": {
-          "enum": ["lobby", "active", "paused", "finished", "interrupted"]
+          "enum": ["lobby", "active", "between_hands", "paused", "finished", "interrupted"]
         },
         "player_count": {
           "type": "integer",
@@ -592,55 +694,15 @@
           "additionalProperties": false
         },
         {
-          "type": "object",
+          "$ref": "#/$defs/HandSettlement",
           "properties": {
             "type": { "const": "hand_settled" },
             "hand_id": { "$ref": "#/$defs/HandId" },
             "attempt_id": { "$ref": "#/$defs/AttemptId" },
-            "street": { "$ref": "#/$defs/Street" },
-            "pots": {
-              "type": "array",
-              "items": { "$ref": "#/$defs/Pot" }
-            },
-            "results": {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "properties": {
-                  "seat": { "$ref": "#/$defs/Seat" },
-                  "start_stack": { "$ref": "#/$defs/Chips" },
-                  "end_stack": { "$ref": "#/$defs/Chips" },
-                  "hand_paid": { "$ref": "#/$defs/Chips" },
-                  "net_change": {
-                    "type": "integer"
-                  },
-                  "rank": {
-                    "anyOf": [
-                      {
-                        "type": "integer",
-                        "minimum": 1
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
-                  }
-                },
-                "required": ["seat", "start_stack", "end_stack", "hand_paid", "net_change", "rank"],
-                "additionalProperties": false
-              }
-            },
-            "champion": {
-              "anyOf": [
-                { "$ref": "#/$defs/Seat" },
-                {
-                  "type": "null"
-                }
-              ]
-            }
+            "street": { "$ref": "#/$defs/Street" }
           },
-          "required": ["type", "hand_id", "attempt_id", "street", "pots", "results", "champion"],
-          "additionalProperties": false
+          "required": ["type", "hand_id", "attempt_id", "street"],
+          "unevaluatedProperties": false
         },
         {
           "type": "object",

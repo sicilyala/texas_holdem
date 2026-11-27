@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use tokio::sync::broadcast;
 use tokio::time::Instant;
 
-use crate::protocol::{Create, Failure, Play, RequestId, valid_request_id};
+use crate::protocol::{Create, Failure, NextHand, Play, RequestId, valid_request_id};
 use crate::store::{ReceiptWrite, Store, StoredGame};
 use crate::table::{Deadline, Fault, Status, Table, Update};
 
@@ -182,7 +182,21 @@ impl Service {
     }
 
     pub(crate) fn start(&self, id: &str, token: &str, request: RequestId) -> Result<Value> {
-        if !valid_request_id(&request.request_id) {
+        self.deal(id, token, request.request_id, None)
+    }
+
+    pub(crate) fn restart(&self, id: &str, token: &str, request: NextHand) -> Result<Value> {
+        self.deal(id, token, request.request_id, Some(request.state_version))
+    }
+
+    fn deal(
+        &self,
+        id: &str,
+        token: &str,
+        request_id: String,
+        settled_version: Option<u64>,
+    ) -> Result<Value> {
+        if !valid_request_id(&request_id) {
             return Err(Failure::bad_request());
         }
         let room = self.room(id)?;
@@ -194,23 +208,47 @@ impl Service {
                 "Only the host can start this game.",
             ));
         }
-        let scope = format!("start/{id}");
-        let body = json!(request);
-        if let Some(response) = self.replay(&scope, &request.request_id, &body)? {
+        let (operation, body) = match settled_version {
+            Some(version) => (
+                "restart",
+                json!({"request_id": request_id, "state_version": version}),
+            ),
+            None => ("start", json!({"request_id": request_id})),
+        };
+        let scope = format!("{operation}/{id}");
+        if let Some(response) = self.replay(&scope, &request_id, &body)? {
             return Ok(response);
         }
-        Self::lobby(&current)?;
+        if let Some(version) = settled_version {
+            if current.status != Status::BetweenHands || current.version != version {
+                return Err(Failure::conflict(
+                    "stale_state",
+                    "The hand is still in progress or the table state changed.",
+                ));
+            }
+        } else {
+            Self::lobby(&current)?;
+        }
         let mut next = current.clone();
-        next.tokens.resize(usize::from(next.capacity), None);
-        let game = Game::with_seed(&self.0.config, next.capacity, rand::random())
-            .map_err(|_| Failure::internal())?;
-        let opening = game.opening_transition().clone();
-        next.game = Some(game);
+        let opening = if settled_version.is_some() {
+            next.game
+                .as_mut()
+                .ok_or_else(Failure::internal)?
+                .next_hand()
+                .map_err(|_| Failure::internal())?
+        } else {
+            next.tokens.resize(usize::from(next.capacity), None);
+            let game = Game::hosted(&self.0.config, next.capacity, rand::random())
+                .map_err(|_| Failure::internal())?;
+            let opening = game.opening_transition().clone();
+            next.game = Some(game);
+            opening
+        };
         next.new_turn();
         let response = json!({"game_id":id, "state_version":next.version + 1});
         let receipt = ReceiptWrite {
             scope,
-            request_id: request.request_id,
+            request_id,
             request: body,
             response: response.clone(),
         };
@@ -398,7 +436,7 @@ impl Service {
             .store
             .save(
                 &next.id,
-                next.status.name(),
+                next.status.storage_name(),
                 &next.saved(&views),
                 &histories,
                 receipt,
@@ -784,7 +822,7 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn test_bot_turns_finish_a_match_after_the_last_human_is_eliminated() {
+    async fn test_bots_finish_the_hand_then_wait_for_the_host() {
         let service = Service::new(Store::memory().unwrap(), config());
         let admission = service
             .create(Create {
@@ -793,27 +831,14 @@ mod tests {
             })
             .unwrap();
         let id = admission["game_id"].as_str().unwrap();
+        let host_token = admission["seat_token"].as_str().unwrap();
         let room = service.room(id).unwrap();
-
-        // Use a normal opening deck where seat 1 wins the showdown against the host.
-        let game = (0..100)
-            .map(|seed| Game::new(&config(), 3, seed).unwrap())
-            .find(|game| {
-                let mut hand = game.clone();
-                while hand.observation(0).hand_id == 1 {
-                    let seat = hand.actor().unwrap();
-                    let action = if seat == 2 {
-                        Action::Fold
-                    } else {
-                        Action::AllIn
-                    };
-                    hand.step(seat, action).unwrap();
-                }
-                hand.observation(0).seats[0].rank.is_some()
-            })
+        let game = (0..32)
+            .map(|seed| Game::hosted(&config(), 3, [seed; 32]).unwrap())
+            .find(|game| game.actor() == Some(0))
             .unwrap();
         {
-            let mut current = room.table.lock().unwrap();
+            let mut current = locked(&room.table).unwrap();
             let mut next = current.clone();
             next.tokens.resize(3, None);
             let opening = game.opening_transition().clone();
@@ -822,33 +847,37 @@ mod tests {
             service
                 .commit(&room, &mut current, next, Some(&opening), None)
                 .unwrap();
-            while current.game.as_ref().unwrap().observation(0).hand_id == 1 {
-                let seat = current.game.as_ref().unwrap().actor().unwrap();
-                let action = if seat == 2 {
-                    Action::Fold
-                } else {
-                    Action::AllIn
-                };
-                service
-                    .act(&room, &mut current, |game| game.step(seat, action), None)
-                    .unwrap();
-            }
         }
+        let (seat, fold) = command(&room, Action::Fold, "host-folds");
+        service.play(id, seat, fold, Instant::now()).unwrap();
+
         let mut stream = room.updates.subscribe();
-        // Both remaining seats now depend entirely on the running bot scheduler.
-        tokio::time::timeout(Duration::from_secs(600), async {
+        let settled = tokio::time::timeout(Duration::from_secs(60), async {
             loop {
                 let update = stream.recv().await.unwrap();
-                assert!(update.views[0]["game"]["seats"][0]["rank"].is_u64());
-                if update.views[0]["status"] == "finished" {
-                    let champion = update.views[0]["game"]["champion"].as_u64().unwrap();
-                    assert!(champion == 1 || champion == 2);
-                    break;
+                if update.views[0]["status"] == "between_hands" {
+                    break update.views[0].clone();
                 }
             }
         })
         .await
         .unwrap();
+        tokio::time::advance(turn_time()).await;
+        assert_eq!(service.view(id, host_token).unwrap(), settled);
+
+        service
+            .restart(
+                id,
+                host_token,
+                NextHand {
+                    request_id: "next-hand-with-bots".into(),
+                    state_version: settled["state_version"].as_u64().unwrap(),
+                },
+            )
+            .unwrap();
+        let next = service.view(id, host_token).unwrap();
+        assert_eq!(next["players"], settled["players"]);
+        assert_eq!(next["game"]["hand_id"], 2);
     }
 
     #[tokio::test(start_paused = true)]

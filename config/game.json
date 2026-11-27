@@ -1,5 +1,5 @@
 {
-  "ruleset_id": "NLHE-ST-FIXED-v1.0.0",
+  "ruleset_id": "NLHE-ST-FIXED-v1.2.0",
   "min_player_count": 2,
   "max_player_count": 8,
   "default_player_count": 5,

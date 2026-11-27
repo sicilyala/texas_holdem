@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::cmp::Reverse;
 
 use crate::cards::{Card, CardError};
 
@@ -50,8 +51,18 @@ fn rank_five(cards: [Card; 5]) -> HandRank {
     HandRank { category, tiebreak }
 }
 
-/// Compare the best five cards out of five, six, or seven. At seven cards this visits 21 hands.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct BestHand {
+    pub rank: HandRank,
+    pub cards: [Card; 5],
+}
+
 pub fn evaluate(cards: &[Card]) -> Result<HandRank, CardError> {
+    Ok(evaluate_best(cards)?.rank)
+}
+
+/// Return the strongest combination of five cards. Equal combinations keep the first selection.
+pub fn evaluate_best(cards: &[Card]) -> Result<BestHand, CardError> {
     if !(5..=7).contains(&cards.len()) {
         return Err(CardError::WrongCardCount(cards.len()));
     }
@@ -62,14 +73,37 @@ pub fn evaluate(cards: &[Card]) -> Result<HandRank, CardError> {
     }
 
     let mut indices = [0, 1, 2, 3, 4];
-    let mut best = rank_five(indices.map(|i| cards[i]));
+    let first = indices.map(|i| cards[i]);
+    let mut best = BestHand {
+        rank: rank_five(first),
+        cards: first,
+    };
     // Advance the rightmost index that can grow, then fill in the following indexes in order.
     while let Some(index) = (0..5).rfind(|&i| indices[i] < cards.len() - 5 + i) {
         indices[index] += 1;
         for i in index + 1..5 {
             indices[i] = indices[i - 1] + 1;
         }
-        best = best.max(rank_five(indices.map(|i| cards[i])));
+        let selected = indices.map(|i| cards[i]);
+        let rank = rank_five(selected);
+        if rank > best.rank {
+            best = BestHand {
+                rank,
+                cards: selected,
+            };
+        }
+    }
+    // Order groups and kickers as in the comparison key. A wheel displays its ace last.
+    if matches!(best.rank.category, 4 | 8) {
+        let wheel = best.rank.tiebreak[0] == 5;
+        best.cards.sort_by_key(|card| {
+            let rank = card.rank();
+            Reverse(if wheel && rank == 14 { 1 } else { rank })
+        });
+    } else {
+        let ranks = best.rank.tiebreak;
+        best.cards
+            .sort_by_key(|card| ranks.iter().position(|&rank| rank == card.rank()));
     }
     Ok(best)
 }
@@ -114,6 +148,23 @@ mod tests {
                 tiebreak: [14, 0, 0, 0, 0]
             }
         );
+    }
+
+    #[test]
+    fn test_best_five_cards_include_the_kickers_and_display_a_wheel_in_order() {
+        let best = |text: &str| {
+            let cards: Vec<Card> = text
+                .split_whitespace()
+                .map(|card| card.parse().unwrap())
+                .collect();
+            evaluate_best(&cards)
+                .unwrap()
+                .cards
+                .map(|card| card.to_string())
+                .join(" ")
+        };
+        assert_eq!(best("Ad Ks 2d Ah Tc Kh Jc"), "Ad Ah Ks Kh Jc");
+        assert_eq!(best("As 5d 3h 2c Kc 4d Jc"), "5d 4d 3h 2c As");
     }
 
     #[test]
