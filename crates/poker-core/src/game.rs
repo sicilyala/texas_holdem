@@ -4,6 +4,8 @@ use rand::{Rng, SeedableRng};
 use rand_chacha::ChaCha12Rng;
 use serde::{Deserialize, Serialize};
 
+use crate::GameConfig;
+
 use crate::{
     cards::{Card, shuffled_deck},
     hand_eval::evaluate,
@@ -15,10 +17,6 @@ use crate::{
 mod tests;
 
 pub const RULESET_ID: &str = "NLHE-ST-FIXED-v1.0.0";
-pub const DEFAULT_PLAYER_COUNT: u8 = 6;
-pub const INITIAL_STACK: Chips = 10_000;
-pub const SMALL_BLIND: Chips = 50;
-pub const BIG_BLIND: Chips = 100;
 
 pub type Seat = usize;
 pub type Chips = u32;
@@ -101,7 +99,7 @@ pub enum GameError {
 impl fmt::Display for GameError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            Self::InvalidPlayerCount => "player count must be between 2 and 9",
+            Self::InvalidPlayerCount => "player count is outside the configured range",
             Self::NotYourTurn => "it is not this seat's turn",
             Self::IllegalAction => "action or target is outside the legal actions for this turn",
             Self::Finished => "the match has finished",
@@ -333,6 +331,7 @@ impl Player {
 /// Clone captures an exact in-process checkpoint of the last confirmed state.
 #[derive(Clone)]
 pub struct Game {
+    config: GameConfig,
     rng: ChaCha12Rng,
     players: Vec<Player>,
     hand_id: u64,
@@ -353,16 +352,25 @@ pub struct Game {
 }
 
 impl Game {
-    pub fn new(player_count: u8, seed: u64) -> Result<Self, GameError> {
-        Self::from_rng(player_count, ChaCha12Rng::seed_from_u64(seed))
+    pub fn new(config: &GameConfig, player_count: u8, seed: u64) -> Result<Self, GameError> {
+        Self::from_rng(config, player_count, ChaCha12Rng::seed_from_u64(seed))
     }
 
-    pub fn with_seed(player_count: u8, seed: [u8; 32]) -> Result<Self, GameError> {
-        Self::from_rng(player_count, ChaCha12Rng::from_seed(seed))
+    pub fn with_seed(
+        config: &GameConfig,
+        player_count: u8,
+        seed: [u8; 32],
+    ) -> Result<Self, GameError> {
+        Self::from_rng(config, player_count, ChaCha12Rng::from_seed(seed))
     }
 
-    fn from_rng(player_count: u8, mut rng: ChaCha12Rng) -> Result<Self, GameError> {
-        if !(2..=9).contains(&player_count) {
+    fn from_rng(
+        config: &GameConfig,
+        player_count: u8,
+        mut rng: ChaCha12Rng,
+    ) -> Result<Self, GameError> {
+        config.validate().map_err(|_| GameError::InvalidState)?;
+        if !config.player_counts().contains(&player_count) {
             return Err(GameError::InvalidPlayerCount);
         }
         let count = Seat::from(player_count);
@@ -373,8 +381,9 @@ impl Game {
             (button + 1) % count
         };
         let mut game = Self {
+            config: config.clone(),
             rng,
-            players: vec![Player::new(INITIAL_STACK); count],
+            players: vec![Player::new(config.initial_stack); count],
             hand_id: 1,
             attempt_id: 1,
             button,
@@ -383,8 +392,8 @@ impl Game {
             street: Street::Preflop,
             actor: None,
             champion: None,
-            current_bet: BIG_BLIND,
-            last_full_raise: BIG_BLIND,
+            current_bet: config.big_blind,
+            last_full_raise: config.big_blind,
             deck: Vec::new(),
             cursor: 0,
             burns: Vec::new(),
@@ -444,14 +453,17 @@ impl Game {
         self.board.clear();
         self.actor = None;
         self.street = Street::Preflop;
-        self.current_bet = BIG_BLIND;
-        self.last_full_raise = BIG_BLIND;
+        self.current_bet = self.config.big_blind;
+        self.last_full_raise = self.config.big_blind;
         for player in &mut self.players {
             let rank = player.rank;
             *player = Player::new(player.stack);
             player.rank = rank;
         }
-        for (seat, blind) in [(self.small_blind, SMALL_BLIND), (self.big_blind, BIG_BLIND)] {
+        for (seat, blind) in [
+            (self.small_blind, self.config.small_blind),
+            (self.big_blind, self.config.big_blind),
+        ] {
             let player = &mut self.players[seat];
             player.pay(blind.min(player.stack));
         }
@@ -764,7 +776,7 @@ impl Game {
         self.board.extend_from_slice(&cards);
         self.street = next;
         self.current_bet = 0;
-        self.last_full_raise = BIG_BLIND;
+        self.last_full_raise = self.config.big_blind;
         for p in &mut self.players {
             p.street_paid = 0;
             p.acted = false;
@@ -933,7 +945,7 @@ impl Game {
         self.validate_deal_order()?;
         let initial: Chips = self.players.iter().map(|p| p.start_stack).sum();
         let stacks: Chips = self.players.iter().map(|p| p.stack).sum();
-        if initial != self.players.len() as Chips * INITIAL_STACK {
+        if initial != self.players.len() as Chips * self.config.initial_stack {
             return Err(GameError::InvalidState);
         }
         if self.champion.is_some() {

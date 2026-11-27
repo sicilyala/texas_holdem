@@ -1,0 +1,11 @@
+{
+  "ruleset_id": "NLHE-ST-FIXED-v1.0.0",
+  "min_player_count": 2,
+  "max_player_count": 8,
+  "default_player_count": 5,
+  "chip_unit": 1,
+  "small_blind": 10,
+  "big_blind": 20,
+  "initial_stack": 5000,
+  "action_timeout_seconds": 60
+}

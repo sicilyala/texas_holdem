@@ -8,8 +8,6 @@ use tokio::time::Instant;
 use crate::protocol::Failure;
 use crate::store::HistoryWrite;
 
-pub(crate) const TURN_TIME: Duration = Duration::from_secs(30);
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Status {
     Lobby,
@@ -55,6 +53,7 @@ pub(crate) enum Fault {
 
 #[derive(Clone)]
 pub(crate) struct Table {
+    config: poker_core::GameConfig,
     pub id: String,
     pub capacity: u8,
     // Seats are assigned in clockwise order. A bot has no client credential.
@@ -75,8 +74,14 @@ pub(crate) struct Update {
 }
 
 impl Table {
-    pub(crate) fn lobby(id: String, capacity: u8, owner: String) -> Self {
+    pub(crate) fn lobby(
+        id: String,
+        capacity: u8,
+        owner: String,
+        config: poker_core::GameConfig,
+    ) -> Self {
         Self {
+            config,
             id,
             capacity,
             tokens: vec![Some(owner)],
@@ -135,7 +140,9 @@ impl Table {
     pub(crate) fn new_turn(&mut self) {
         if self.game.as_ref().and_then(Game::actor).is_some() {
             self.status = Status::Active;
-            self.deadline = Some(Deadline::after(TURN_TIME));
+            self.deadline = Some(Deadline::after(Duration::from_secs(
+                self.config.action_timeout_seconds,
+            )));
         } else {
             self.status = Status::Finished;
             self.deadline = None;

@@ -3,16 +3,22 @@ use poker_core::{Action, ActionSpec, Street};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-fn default_player_count() -> u8 {
-    6
+fn optional_player_count<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> Result<Option<u8>, D::Error> {
+    u8::deserialize(input).map(Some)
 }
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Create {
     pub request_id: String,
-    #[serde(default = "default_player_count")]
-    pub player_count: u8,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "optional_player_count"
+    )]
+    pub player_count: Option<u8>,
 }
 
 #[derive(Deserialize, Serialize)]

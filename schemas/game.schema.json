@@ -3,6 +3,7 @@
   "$id": "https://texas-holdem.local/schemas/game.schema.json",
   "title": "Poker game protocol version 1",
   "anyOf": [
+    { "$ref": "#/$defs/GameConfig" },
     { "$ref": "#/$defs/Create" },
     { "$ref": "#/$defs/Join" },
     { "$ref": "#/$defs/Start" },
@@ -14,16 +15,67 @@
     { "$ref": "#/$defs/ServerMessage" }
   ],
   "$defs": {
+    "GameConfig": {
+      "type": "object",
+      "properties": {
+        "ruleset_id": {
+          "$ref": "#/$defs/Ruleset"
+        },
+        "min_player_count": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "max_player_count": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "default_player_count": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "chip_unit": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "small_blind": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "big_blind": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "initial_stack": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "action_timeout_seconds": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "required": [
+        "ruleset_id",
+        "min_player_count",
+        "max_player_count",
+        "default_player_count",
+        "chip_unit",
+        "small_blind",
+        "big_blind",
+        "initial_stack",
+        "action_timeout_seconds"
+      ],
+      "additionalProperties": false
+    },
     "Ruleset": { "const": "NLHE-ST-FIXED-v1.0.0" },
     "Seat": {
       "type": "integer",
-      "minimum": 0,
-      "maximum": 8
+      "minimum": 0
     },
     "Chips": {
       "type": "integer",
       "minimum": 0,
-      "maximum": 90000
+      "maximum": 4294967295
     },
     "HandId": {
       "type": "integer",
@@ -67,8 +119,7 @@
         "request_id": { "$ref": "#/$defs/JoinRequestId" },
         "player_count": {
           "type": "integer",
-          "minimum": 2,
-          "maximum": 9
+          "minimum": 2
         }
       },
       "required": ["request_id"],
@@ -216,8 +267,7 @@
           "anyOf": [
             {
               "type": "integer",
-              "minimum": 1,
-              "maximum": 9
+              "minimum": 1
             },
             {
               "type": "null"
@@ -279,8 +329,7 @@
         "seats": {
           "type": "array",
           "items": { "$ref": "#/$defs/SeatView" },
-          "minItems": 2,
-          "maxItems": 9
+          "minItems": 2
         },
         "legal_actions": {
           "type": "array",
@@ -315,15 +364,13 @@
         },
         "player_count": {
           "type": "integer",
-          "minimum": 2,
-          "maximum": 9
+          "minimum": 2
         },
         "seat_id": { "$ref": "#/$defs/Seat" },
         "players": {
           "type": "array",
           "items": { "$ref": "#/$defs/Player" },
-          "minItems": 1,
-          "maxItems": 9
+          "minItems": 1
         },
         "state_version": { "$ref": "#/$defs/Version" },
         "deadline_unix_ms": {
@@ -538,8 +585,7 @@
                 "required": ["seat", "cards"],
                 "additionalProperties": false
               },
-              "minItems": 2,
-              "maxItems": 9
+              "minItems": 2
             }
           },
           "required": ["type", "hand_id", "attempt_id", "street", "players"],
@@ -572,8 +618,7 @@
                     "anyOf": [
                       {
                         "type": "integer",
-                        "minimum": 1,
-                        "maximum": 9
+                        "minimum": 1
                       },
                       {
                         "type": "null"
@@ -611,8 +656,7 @@
             "restored_stacks": {
               "type": "array",
               "items": { "$ref": "#/$defs/Chips" },
-              "minItems": 2,
-              "maxItems": 9
+              "minItems": 2
             }
           },
           "required": ["type", "hand_id", "attempt_id", "street", "reason", "restored_stacks"],

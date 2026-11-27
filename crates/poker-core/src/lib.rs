@@ -1,7 +1,9 @@
 use serde::{Deserialize, Serialize};
 
 pub mod cards;
+pub mod config;
 mod game;
+pub use config::GameConfig;
 pub mod hand_eval;
 pub mod settlement;
 

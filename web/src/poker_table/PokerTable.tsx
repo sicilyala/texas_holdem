@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { api, gamePath, requestId } from "./protocol";
-import type { Action, ActionSpec, Admission, GameView, HandSettled, PlayerEvent, Seat, ServerMessage } from "./protocol";
+import type { Action, ActionSpec, Admission, GameConfig, GameView, HandSettled, PlayerEvent, Seat, ServerMessage } from "./protocol";
 
 const labels: Record<Action["type"], string> = {
   FOLD: "弃牌", CHECK: "过牌", CALL: "跟注", ALL_IN: "全下", BET_TO: "下注至", RAISE_TO: "加注至",
@@ -51,7 +51,7 @@ function SeatPanel({ seat, view }: { seat: Seat; view: GameView }) {
   </article>;
 }
 
-function ActionBar({ specs, locked, onAction }: { specs: ActionSpec[]; locked: boolean; onAction: (action: Action) => void }) {
+function ActionBar({ specs, locked, chipUnit, onAction }: { specs: ActionSpec[]; locked: boolean; chipUnit: number; onAction: (action: Action) => void }) {
   const raise = specs.find((spec) => "min_to" in spec);
   const [target, setTarget] = useState(raise ? String(raise.min_to) : "");
   const amount = Number(target);
@@ -64,7 +64,7 @@ function ActionBar({ specs, locked, onAction }: { specs: ActionSpec[]; locked: b
       </button>)}
     {raise && <form className="raise" onSubmit={(event) => { event.preventDefault(); if (valid && !locked) onAction({ type: raise.type, amount }); }}>
       <label><span className="sr-only">目标筹码</span><input type="number" value={target} onChange={(event) => setTarget(event.target.value)}
-        min={raise.min_to} max={raise.max_to} step="1" disabled={locked} /></label>
+        min={raise.min_to} max={raise.max_to} step={chipUnit} disabled={locked} /></label>
       <button className="primary" disabled={locked || !valid}>{labels[raise.type]}</button>
     </form>}
   </div>;
@@ -74,7 +74,9 @@ export function PokerTable() {
   const [room, setRoom] = useState(currentRoom);
   const [admission, setAdmission] = useState(() => savedSeat(currentRoom()));
   const [view, setView] = useState<GameView | null>(null);
-  const [players, setPlayers] = useState(2);
+  const [players, setPlayers] = useState<number | undefined>();
+  const [config, setConfig] = useState<GameConfig | null>(null);
+  const [configAttempt, setConfigAttempt] = useState(0);
   const [roomInput, setRoomInput] = useState(currentRoom);
   const [busy, setBusy] = useState(false);
   const [online, setOnline] = useState(false);
@@ -87,6 +89,17 @@ export function PokerTable() {
   const socket = useRef<WebSocket | null>(null);
   const sentAt = useRef<number | null>(null);
   const admissionRequest = useRef<{ key: string; id: string } | null>(null);
+
+  useEffect(() => {
+    let stopped = false;
+    void api<GameConfig>("/api/config").then((settings) => {
+      if (stopped) return;
+      setConfig(settings);
+      setPlayers(settings.default_player_count);
+      setError("");
+    }).catch((problem: Error) => { if (!stopped) setError("配置加载失败：" + problem.message); });
+    return () => { stopped = true; };
+  }, [configAttempt]);
 
   useEffect(() => {
     if (!admission) return;
@@ -174,6 +187,7 @@ export function PokerTable() {
 
   async function admit(mode: "create" | "join", event: FormEvent) {
     event.preventDefault();
+    if (mode === "create" && !config) return;
     const id = roomInput.trim();
     if (mode === "join" && !/^[0-9a-f]{32}$/i.test(id)) {
       setError("请输入 32 位牌桌编号。");
@@ -250,9 +264,9 @@ export function PokerTable() {
   return <main className="shell">
     <header className="masthead">
       <div className="brand"><span aria-hidden="true">♠</span><h1>Texas Hold’em</h1></div>
-      {admission ? <button className="text-button" onClick={leave} disabled={busy}>返回大厅</button> : <span className="blinds">盲注 50 / 100</span>}
+      {admission ? <button className="text-button" onClick={leave} disabled={busy}>返回大厅</button> : <span className="blinds">{config ? `盲注 ${chips(config.small_blind)} / ${chips(config.big_blind)}` : "正在读取配置…"}</span>}
     </header>
-    {error && <div className="alert" role="alert">{error}</div>}
+    {error && <div className="alert" role="alert">{error}{!config && <button onClick={() => setConfigAttempt((attempt) => attempt + 1)}>重试</button>}</div>}
     {!admission ? <section className="landing">
       <div className="landing-art" aria-hidden="true"><div className="felt-ring" /><Card code="As" /><Card code="Kh" /></div>
       <div className="landing-menu">
@@ -261,10 +275,10 @@ export function PokerTable() {
         <form onSubmit={(event) => void admit("create", event)}>
           <label htmlFor="players">牌桌人数</label>
           <div className="form-row">
-            <select id="players" value={players} onChange={(event) => setPlayers(Number(event.target.value))} disabled={busy}>
-              {Array.from({ length: 8 }, (_, i) => i + 2).map((count) => <option value={count} key={count}>{count} 人</option>)}
+            <select id="players" value={players ?? ""} onChange={(event) => setPlayers(Number(event.target.value))} disabled={busy || !config}>
+              {Array.from({ length: config ? config.max_player_count - config.min_player_count + 1 : 0 }, (_, i) => i + config!.min_player_count).map((count) => <option value={count} key={count}>{count} 人</option>)}
             </select>
-            <button className="primary" disabled={busy}>创建牌桌</button>
+            <button className="primary" disabled={busy || !config}>创建牌桌</button>
           </div>
         </form>
         <form className="join" onSubmit={(event) => void admit("join", event)}>
@@ -330,7 +344,7 @@ export function PokerTable() {
         </div>
         <div className="action-dock">
           {game.legal_actions.length > 0 && view.status === "active"
-            ? <ActionBar key={view.state_version} specs={game.legal_actions} locked={!online || pending || remaining === 0} onAction={act} />
+            ? config && <ActionBar chipUnit={config.chip_unit} key={view.state_version} specs={game.legal_actions} locked={!online || pending || remaining === 0} onAction={act} />
             : <p>{view.status === "finished" ? "本场比赛已结束。" : view.status === "interrupted" ? "可返回大厅创建新对局。" : "请等待下一次行动。"}</p>}
         </div>
       </> : <p role="status">牌桌已中断，可返回大厅创建新对局。</p>}

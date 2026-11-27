@@ -18,8 +18,16 @@ use protocol::{ClientFrame, Create, Failure, RequestId};
 use session::Service;
 use store::Store;
 
-pub fn router(store: Store) -> Router {
+pub fn router(store: Store, config: poker_core::GameConfig) -> Router {
+    let public_config = config.clone();
     Router::new()
+        .route(
+            "/api/config",
+            get(move || {
+                let config = public_config.clone();
+                async move { Json(config) }
+            }),
+        )
         .route("/api/health", get(async || Json(poker_core::health())))
         .route("/api/games", post(create))
         .route("/api/games/{id}/join", post(join))
@@ -35,7 +43,7 @@ pub fn router(store: Store) -> Router {
                 response
             },
         ))
-        .with_state(Service::new(store))
+        .with_state(Service::new(store, config))
 }
 
 // SQLite and its serial commit run off the socket/timer executor.

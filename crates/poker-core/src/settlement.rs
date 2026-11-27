@@ -73,8 +73,7 @@ pub fn settle(
     button: usize,
 ) -> Result<Vec<Pot>, SettlementError> {
     let seats = hand_paid.len();
-    if !(2..=9).contains(&seats) || seats != folded.len() || seats != ranks.len() || button >= seats
-    {
+    if seats < 2 || seats != folded.len() || seats != ranks.len() || button >= seats {
         return Err(SettlementError::InvalidSeatLayout);
     }
     if uncalled_refund(hand_paid).is_some() {
@@ -239,25 +238,25 @@ mod tests {
     fn test_p04_merge_equal_eligible_layers_before_splitting() {
         let tied = rank("As Kd Qh Jc Ts");
         let pots = settle(
-            &[605, 605, 201, 302, 403, 504],
+            &[525, 525, 121, 222, 323, 424],
             &[false, false, true, true, true, true],
             &[tied, tied, None, None, None, None],
             5,
         )
         .unwrap();
         assert_eq!(pots.len(), 1);
-        assert_eq!(pots[0].amount, 2620);
+        assert_eq!(pots[0].amount, 2140);
         assert_eq!(
             pots[0].payouts,
             [
                 Payout {
                     seat: 0,
-                    amount: 1310,
+                    amount: 1070,
                     odd_chip: false
                 },
                 Payout {
                     seat: 1,
-                    amount: 1310,
+                    amount: 1070,
                     odd_chip: false
                 },
             ]

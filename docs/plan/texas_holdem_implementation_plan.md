@@ -54,6 +54,8 @@ texas_holdem/
 ├── rust-toolchain.toml            # Rust 版本与组件
 ├── Justfile                      # 跨语言命令入口
 ├── README.md
+├── config/
+│   └── game.json                 # 跨模块游戏配置，启动时读取
 ├── crates/
 │   ├── poker-core/
 │   │   ├── Cargo.toml
@@ -546,3 +548,7 @@ Git 提交源码、manifest、锁文件、工具链配置、协议契约、实�
 - maturin 开发: https://www.maturin.rs/local_development
 - Vite 工具链要求: https://vite.dev/guide/
 - npm ci: https://docs.npmjs.com/cli/commands/npm-ci
+
+## 共享游戏配置
+
+仓库根目录 `config/game.json` 是 Rust、Web 和 RL 的统一参数源。当前默认 5 人，允许 2—8 人；小盲注 10，大盲注 20，每人初始筹码 5,000，行动时限 60 秒。规则集保持 `NLHE-ST-FIXED-v1.0.0`。Rust 核心接收已校验的配置快照；服务器启动时读取文件，Web 通过 `GET /api/config` 获取服务器配置，RL 通过 `poker_rl.config.load_config()` 调用原生绑定读取。修改后重启进程并刷新网页，无需为参数修改重新构建。启动参数见 [服务器协议说明](poker_server_protocol.md#shared-game-configuration)。

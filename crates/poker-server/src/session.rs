@@ -41,6 +41,7 @@ pub(crate) struct Service(Arc<Inner>);
 
 struct Inner {
     store: Store,
+    config: poker_core::GameConfig,
     rooms: Mutex<HashMap<String, Arc<Room>>>,
 }
 
@@ -56,9 +57,10 @@ pub(crate) struct Subscription {
 }
 
 impl Service {
-    pub(crate) fn new(store: Store) -> Self {
+    pub(crate) fn new(store: Store, config: poker_core::GameConfig) -> Self {
         Self(Arc::new(Inner {
             store,
+            config,
             rooms: Mutex::new(HashMap::new()),
         }))
     }
@@ -100,16 +102,19 @@ impl Service {
 
     pub(crate) fn create(&self, request: Create) -> Result<Value> {
         admission_id(&request.request_id)?;
-        if !(2..=9).contains(&request.player_count) {
-            return Err(Failure::bad_request());
-        }
         let mut rooms = locked(&self.0.rooms)?;
         let body = json!(request);
         if let Some(response) = self.replay("create", &request.request_id, &body)? {
             return Ok(response);
         }
+        let count = request
+            .player_count
+            .unwrap_or(self.0.config.default_player_count);
+        if !self.0.config.player_counts().contains(&count) {
+            return Err(Failure::bad_request());
+        }
         let owner = token();
-        let table = Table::lobby(token(), request.player_count, owner.clone());
+        let table = Table::lobby(token(), count, owner.clone(), self.0.config.clone());
         let response = json!({"game_id": table.id, "seat_id":0, "seat_token":owner});
         let receipt = ReceiptWrite {
             scope: "create".into(),
@@ -197,8 +202,8 @@ impl Service {
         Self::lobby(&current)?;
         let mut next = current.clone();
         next.tokens.resize(usize::from(next.capacity), None);
-        let game =
-            Game::with_seed(next.capacity, rand::random()).map_err(|_| Failure::internal())?;
+        let game = Game::with_seed(&self.0.config, next.capacity, rand::random())
+            .map_err(|_| Failure::internal())?;
         let opening = game.opening_transition().clone();
         next.game = Some(game);
         next.new_turn();
@@ -533,16 +538,21 @@ fn bot_action(legal: &[ActionSpec]) -> Option<Action> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::table::TURN_TIME;
+    fn config() -> poker_core::GameConfig {
+        poker_core::GameConfig::from_json(include_str!("../../../config/game.json")).unwrap()
+    }
+    fn turn_time() -> Duration {
+        Duration::from_secs(config().action_timeout_seconds)
+    }
     use rusqlite::Connection;
 
     /// No bot or network timing can turn these two seats into an uncontrolled game.
     fn heads_up(store: Store) -> (Service, String, Arc<Room>) {
-        let service = Service::new(store);
+        let service = Service::new(store, config());
         let host = service
             .create(Create {
                 request_id: "a".repeat(32),
-                player_count: 2,
+                player_count: Some(2),
             })
             .unwrap();
         let id = host["game_id"].as_str().unwrap().to_owned();
@@ -594,7 +604,7 @@ mod tests {
                 service.play(&id, seat, play, Instant::now()).unwrap();
             }
             let mut updates = room.updates.subscribe();
-            tokio::time::advance(TURN_TIME).await;
+            tokio::time::advance(turn_time()).await;
             let update = updates.recv().await.unwrap();
             let action = update.events[0]
                 .iter()
@@ -620,7 +630,7 @@ mod tests {
         let history = service.history(&id, &seat_token, play.hand_id).unwrap();
         let version = play.state_version;
 
-        tokio::time::advance(Duration::from_secs(18)).await;
+        tokio::time::advance(Duration::from_secs(48)).await;
         operator
             .execute_batch(
                 "CREATE TRIGGER fail_save BEFORE INSERT ON games
@@ -716,7 +726,7 @@ mod tests {
             .position(|e| e["type"] == "hand_started")
             .unwrap();
         assert!(reason < redeal);
-        assert_eq!(events[reason]["restored_stacks"], json!([10_000, 10_000]));
+        assert_eq!(events[reason]["restored_stacks"], json!([5_000, 5_000]));
         let token = room.table.lock().unwrap().tokens[actor].clone().unwrap();
         let persisted = service.history(&id, &token, before.hand_id).unwrap();
         assert!(
@@ -775,11 +785,11 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn test_bot_turns_finish_a_match_after_the_last_human_is_eliminated() {
-        let service = Service::new(Store::memory().unwrap());
+        let service = Service::new(Store::memory().unwrap(), config());
         let admission = service
             .create(Create {
                 request_id: "a".repeat(32),
-                player_count: 3,
+                player_count: Some(3),
             })
             .unwrap();
         let id = admission["game_id"].as_str().unwrap();
@@ -787,7 +797,7 @@ mod tests {
 
         // Use a normal opening deck where seat 1 wins the showdown against the host.
         let game = (0..100)
-            .map(|seed| Game::new(3, seed).unwrap())
+            .map(|seed| Game::new(&config(), 3, seed).unwrap())
             .find(|game| {
                 let mut hand = game.clone();
                 while hand.observation(0).hand_id == 1 {
@@ -846,7 +856,7 @@ mod tests {
         let (service, id, room) = heads_up(Store::memory().unwrap());
         let (actor, call) = command(&room, Action::Call, "call-before-deadline");
         let old_version = call.state_version;
-        tokio::time::advance(TURN_TIME - Duration::from_millis(1)).await;
+        tokio::time::advance(turn_time() - Duration::from_millis(1)).await;
         let accepted = service.play(&id, actor, call, Instant::now()).unwrap();
         tokio::time::advance(Duration::from_millis(1)).await;
         service
@@ -860,7 +870,7 @@ mod tests {
         let (actor, check) = command(&room, Action::Check, "check-after-timeout");
         let expected_version = check.state_version;
         let mut updates = room.updates.subscribe();
-        tokio::time::advance(TURN_TIME).await;
+        tokio::time::advance(turn_time()).await;
         assert_eq!(updates.recv().await.unwrap().version, expected_version + 1);
         assert_eq!(
             service

@@ -1,10 +1,27 @@
 use super::*;
 use crate::cards::ordered_deck;
+fn config() -> GameConfig {
+    GameConfig::from_json(include_str!("../../../config/game.json")).unwrap()
+}
+// Historical rule scenarios use explicit stakes, independent of current defaults.
+const BIG_BLIND: Chips = 100;
+fn fixture(stacks: &[Chips], button: Seat, first_cards: &str) -> (Game, Transition) {
+    let mut settings = config();
+    settings.small_blind = 50;
+    settings.big_blind = BIG_BLIND;
+    settings.initial_stack = 10_000;
+    fixture_with_config(&settings, stacks, button, first_cards)
+}
 
 // Rule §15.4 permits reproducible states from later hands. Fixtures are private
-// to these tests. The public constructor always gives every seat 10,000 chips.
-fn fixture(stacks: &[Chips], button: Seat, first_cards: &str) -> (Game, Transition) {
-    let mut game = Game::new(stacks.len() as u8, 18).unwrap();
+// to these tests. These fixtures explicitly select the historical stakes.
+fn fixture_with_config(
+    settings: &GameConfig,
+    stacks: &[Chips],
+    button: Seat,
+    first_cards: &str,
+) -> (Game, Transition) {
+    let mut game = Game::new(settings, stacks.len() as u8, 18).unwrap();
     game.players = stacks.iter().map(|&stack| Player::new(stack)).collect();
     game.button = button;
     game.small_blind = if stacks.len() == 2 {
@@ -462,7 +479,7 @@ fn test_o06_o07_checkpoint_and_void_hand() {
 
 #[test]
 fn test_corrupt_hidden_card_or_table_total_cannot_be_confirmed() {
-    let game = Game::new(4, 12).unwrap();
+    let game = Game::new(&config(), 4, 12).unwrap();
     let mut bad_deck = game.clone();
     bad_deck.deck[51] = bad_deck.deck[50];
     assert_eq!(bad_deck.validate(), Err(GameError::InvalidState));
@@ -473,7 +490,7 @@ fn test_corrupt_hidden_card_or_table_total_cannot_be_confirmed() {
     );
     assert_eq!(bad_deck.observation(actor), game.observation(actor));
 
-    let mut heads_up = Game::new(2, 12).unwrap();
+    let mut heads_up = Game::new(&config(), 2, 12).unwrap();
     heads_up.deck[51] = heads_up.deck[50];
     let actor = heads_up.actor().unwrap();
     assert_eq!(
@@ -497,17 +514,22 @@ fn test_corrupt_hidden_card_or_table_total_cannot_be_confirmed() {
 
 #[test]
 fn test_o08_chapter_13_hand_and_all_player_histories() {
-    let (mut game, _) = fixture(&[10_000; 3], 0, "8d Kh As 6c Qs Kd 3h Kc 7d 2s 4h 9h 5h Jc");
+    let (mut game, _) = fixture_with_config(
+        &config(),
+        &[5_000; 3],
+        0,
+        "8d Kh As 6c Qs Kd 3h Kc 7d 2s 4h 9h 5h Jc",
+    );
     let actions = [
-        Action::RaiseTo { amount: 300 },
+        Action::RaiseTo { amount: 60 },
         Action::Call,
         Action::Call,
         Action::Check,
-        Action::BetTo { amount: 400 },
+        Action::BetTo { amount: 80 },
         Action::Call,
         Action::Fold,
         Action::Check,
-        Action::BetTo { amount: 800 },
+        Action::BetTo { amount: 160 },
         Action::Call,
         Action::Check,
         Action::Check,
@@ -520,11 +542,11 @@ fn test_o08_chapter_13_hand_and_all_player_histories() {
     let final_seats = results(last, 1);
     assert_eq!(
         final_seats.iter().map(|p| p.end_stack).collect::<Vec<_>>(),
-        [11_800, 9_700, 8_500]
+        [5_360, 4_940, 4_700]
     );
     assert_eq!(
         final_seats.iter().map(|p| p.net_change).collect::<Vec<_>>(),
-        [1_800, -300, -1_500]
+        [360, -60, -300]
     );
     let shown = last
         .events
@@ -569,11 +591,11 @@ fn test_simultaneous_eliminations_use_preblind_stacks_and_competition_rank() {
 #[test]
 fn test_fixed_player_count_bounds_and_action_encoding() {
     assert!(matches!(
-        Game::new(1, 0),
+        Game::new(&config(), 1, 0),
         Err(GameError::InvalidPlayerCount)
     ));
     assert!(matches!(
-        Game::new(10, 0),
+        Game::new(&config(), 9, 0),
         Err(GameError::InvalidPlayerCount)
     ));
     use serde::de::value::{Error, MapDeserializer};

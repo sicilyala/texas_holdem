@@ -99,3 +99,15 @@ export async function api<T>(path: string, token?: string, body?: object): Promi
   }
   return data as T;
 }
+
+export interface GameConfig {
+  ruleset_id: string;
+  min_player_count: number;
+  max_player_count: number;
+  default_player_count: number;
+  chip_unit: number;
+  small_blind: number;
+  big_blind: number;
+  initial_stack: number;
+  action_timeout_seconds: number;
+}

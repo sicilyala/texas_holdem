@@ -18,7 +18,19 @@ struct Server {
 
 impl Server {
     fn spawn(path: &std::path::Path) -> Self {
+        Self::spawn_with_config(
+            path,
+            std::path::Path::new(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../config/game.json"
+            )),
+        )
+    }
+
+    fn spawn_with_config(path: &std::path::Path, config_path: &std::path::Path) -> Self {
         let child = Command::new(env!("CARGO_BIN_EXE_poker-server"))
+            .env("POKER_CONFIG_PATH", config_path)
+            .current_dir(path.parent().unwrap())
             .env("POKER_DATABASE_PATH", path)
             .env("POKER_LISTEN_ADDR", "127.0.0.1:0")
             .stdout(Stdio::piped())
@@ -249,7 +261,7 @@ async fn test_o03_o04_o05_two_clients_play_to_champion_and_replay_action() {
         let actor = views[0]["game"]["actor"].as_u64().unwrap() as usize;
         if hand_number == 0 {
             let mut under_raise = action(&views[actor], "below-minimum", "RAISE_TO");
-            under_raise["action"]["amount"] = json!(120);
+            under_raise["action"]["amount"] = json!(24);
             send(&mut sockets[actor], under_raise).await;
             let error = receive(&mut sockets[actor], "error").await;
             validate("ServerMessage", &error);
@@ -261,9 +273,7 @@ async fn test_o03_o04_o05_two_clients_play_to_champion_and_replay_action() {
                     .unwrap()
                     .iter()
                     .any(|spec| {
-                        spec["type"] == "RAISE_TO"
-                            && spec["min_to"] == 200
-                            && spec["max_to"] == 10000
+                        spec["type"] == "RAISE_TO" && spec["min_to"] == 40 && spec["max_to"] == 5000
                     })
             );
         }
@@ -391,7 +401,7 @@ async fn test_bots_fill_empty_seats_and_restart_archives_unfinished_hand() {
     let route = format!("/api/games/{game_id}");
     let lobby = server.http("GET", &route, Some(token), Value::Null).await.1;
     assert_eq!(lobby["status"], "lobby");
-    assert_eq!(lobby["player_count"], 6);
+    assert_eq!(lobby["player_count"], 5);
     assert_eq!(lobby["players"].as_array().unwrap().len(), 1);
     start(&server, &route, token, "start").await;
     let (mut socket, mut view) = server.connect(game_id, token).await;
@@ -402,7 +412,7 @@ async fn test_bots_fill_empty_seats_and_restart_archives_unfinished_hand() {
             .iter()
             .filter(|player| player["kind"] == "bot")
             .count(),
-        5
+        4
     );
     if view["game"]["actor"] != 0 {
         loop {
@@ -453,7 +463,7 @@ async fn test_bots_fill_empty_seats_and_restart_archives_unfinished_hand() {
             .iter()
             .filter(|player| player["kind"] == "bot")
             .count(),
-        4
+        3
     );
     assert_eq!(
         server
@@ -496,4 +506,90 @@ async fn test_bots_fill_empty_seats_and_restart_archives_unfinished_hand() {
         .await;
     assert_eq!(status, 409);
     let _ = create(&restarted, "dddddddddddddddddddddddddddddddd", Some(2)).await;
+}
+
+#[tokio::test]
+async fn test_runtime_config_snapshot_restart_and_player_bounds() {
+    let directory = tempfile::tempdir().unwrap();
+    let database = directory.path().join("settings.sqlite3");
+    let config_path = directory.path().join("game.json");
+    let mut settings: Value =
+        serde_json::from_str(include_str!("../../../config/game.json")).unwrap();
+    std::fs::write(&config_path, settings.to_string()).unwrap();
+    let server = Server::spawn_with_config(&database, &config_path);
+    let response = server.http("GET", "/api/config", None, Value::Null).await;
+    assert_eq!(response, (200, settings.clone()));
+    validate("GameConfig", &response.1);
+    for count in [1, 9] {
+        assert_eq!(
+            server
+                .http(
+                    "POST",
+                    "/api/games",
+                    None,
+                    json!({"request_id":format!("{count:032x}"),"player_count":count})
+                )
+                .await
+                .0,
+            400
+        );
+    }
+    for count in [2, 8] {
+        assert_eq!(
+            server
+                .http(
+                    "POST",
+                    "/api/games",
+                    None,
+                    json!({"request_id":format!("{count:032x}"),"player_count":count})
+                )
+                .await
+                .0,
+            201
+        );
+    }
+    let original_host = create(&server, "abababababababababababababababab", None).await;
+    settings["default_player_count"] = json!(3);
+    settings["initial_stack"] = json!(2000);
+    settings["small_blind"] = json!(5);
+    settings["big_blind"] = json!(10);
+    settings["action_timeout_seconds"] = json!(90);
+    std::fs::write(&config_path, settings.to_string()).unwrap();
+    assert_eq!(
+        server.http("GET", "/api/config", None, Value::Null).await.1["big_blind"],
+        20
+    );
+    drop(server);
+    let server = Server::spawn_with_config(&database, &config_path);
+    assert_eq!(
+        server.http("GET", "/api/config", None, Value::Null).await.1,
+        settings
+    );
+    assert_eq!(
+        create(&server, "abababababababababababababababab", None).await,
+        original_host
+    );
+    let host = create(&server, "dddddddddddddddddddddddddddddddd", None).await;
+    let route = format!("/api/games/{}", host["game_id"].as_str().unwrap());
+    let token = host["seat_token"].as_str().unwrap();
+    assert_eq!(
+        server.http("GET", &route, Some(token), Value::Null).await.1["player_count"],
+        3
+    );
+    start(&server, &route, token, "start-settings").await;
+    let view = server.http("GET", &route, Some(token), Value::Null).await.1;
+    assert_eq!(view["game"]["current_bet"], 10);
+    let total: u64 = view["game"]["seats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|seat| seat["stack"].as_u64().unwrap() + seat["hand_paid"].as_u64().unwrap())
+        .sum();
+    assert_eq!(total, 6000);
+    let remaining = view["deadline_unix_ms"].as_u64().unwrap()
+        - std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64;
+    assert!(remaining > 85_000 && remaining <= 90_000);
 }
