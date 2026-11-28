@@ -19,7 +19,7 @@ For create and join, generate a random request ID of 32 to 128 hexadecimal chara
 
 ## Play over WebSocket
 
-After each hand settles, the table enters `between_hands` with no action deadline. The server refills each zero-stack seat with `initial_stack` and adds that positive amount to `rebuy_total`. Each seat starts with `total_chips` equal to `initial_stack`; at settlement it is recalculated as the available stack minus cumulative refills. `stack` remains live during betting while the ledger retains the previous settlement. Keep the WebSocket connected for the host’s next deal. Restart requests are idempotent and advance the hand ID only from the specified settled snapshot.
+After each hand settles, the table enters `between_hands` with no action deadline. The server refills each zero-stack seat with `initial_chips` and adds that positive amount to `rebuy_total`. Each seat starts with `total_chips` equal to `initial_chips`; at settlement it is recalculated as the available stack minus cumulative refills. `stack` remains live during betting while the ledger retains the previous settlement. Keep the WebSocket connected for the host’s next deal. Restart requests are idempotent and advance the hand ID only from the specified settled snapshot.
 
 Connect to `/ws/games/{id}` and use the first text frame to authenticate. The server binds the connection to the seat and returns a `snapshot` with `view`, including `state_version`, the active position, the authenticated player's legal actions, and `deadline_unix_ms`. Reconnect with the same token to get the current view. A network disconnect leaves the current 60-second deadline in effect.
 

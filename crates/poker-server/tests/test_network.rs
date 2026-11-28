@@ -738,7 +738,7 @@ async fn test_runtime_config_snapshot_restart_and_player_bounds() {
     }
     let original_host = create(&server, "abababababababababababababababab", None).await;
     settings["default_player_count"] = json!(3);
-    settings["initial_stack"] = json!(2000);
+    settings["initial_chips"] = json!(2000);
     settings["small_blind"] = json!(5);
     settings["big_blind"] = json!(10);
     settings["action_timeout_seconds"] = json!(90);

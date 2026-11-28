@@ -119,6 +119,6 @@ export interface GameConfig {
   chip_unit: number;
   small_blind: number;
   big_blind: number;
-  initial_stack: number;
+  initial_chips: number;
   action_timeout_seconds: number;
 }

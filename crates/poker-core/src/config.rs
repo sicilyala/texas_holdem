@@ -11,7 +11,7 @@ pub struct GameConfig {
     pub chip_unit: u32,
     pub small_blind: u32,
     pub big_blind: u32,
-    pub initial_stack: u32,
+    pub initial_chips: u32,
     pub action_timeout_seconds: u64,
 }
 
@@ -39,13 +39,13 @@ impl GameConfig {
         if self.chip_unit != 1
             || self.small_blind == 0
             || self.small_blind >= self.big_blind
-            || self.initial_stack < self.big_blind
+            || self.initial_chips < self.big_blind
             || self
-                .initial_stack
+                .initial_chips
                 .checked_mul(u32::from(self.max_player_count))
                 .is_none()
         {
-            return Err("invalid chip unit, blinds, or initial stack".into());
+            return Err("invalid chip unit, blinds, or initial chips".into());
         }
         if self.action_timeout_seconds == 0 || self.action_timeout_seconds > u64::MAX / 1000 {
             return Err("action_timeout_seconds must be positive and fit milliseconds".into());
@@ -63,7 +63,7 @@ mod tests {
     fn test_defaults_and_runtime_overrides() {
         let config = GameConfig::from_json(JSON).unwrap();
         assert_eq!(
-            (config.small_blind, config.big_blind, config.initial_stack),
+            (config.small_blind, config.big_blind, config.initial_chips),
             (10, 20, 5000)
         );
         assert_eq!(
@@ -94,7 +94,7 @@ mod tests {
         let mut changed = config.clone();
         changed.small_blind = 5;
         changed.big_blind = 10;
-        changed.initial_stack = 2000;
+        changed.initial_chips = 2000;
         let original = crate::Game::new(&config, 2, 42).unwrap();
         let game = crate::Game::new(&changed, 2, 42).unwrap();
         assert_eq!(original.observation(0).current_bet, 20);
@@ -110,7 +110,7 @@ mod tests {
             ("chip_unit", serde_json::json!(2)),
             ("default_player_count", serde_json::json!(9)),
             ("max_player_count", serde_json::json!(23)),
-            ("initial_stack", serde_json::json!(u32::MAX)),
+            ("initial_chips", serde_json::json!(u32::MAX)),
             ("action_timeout_seconds", serde_json::json!(0)),
             ("ruleset_id", serde_json::json!("other")),
             ("small_blind", serde_json::json!(1.5)),

@@ -9,7 +9,7 @@ fn fixture(stacks: &[Chips], button: Seat, first_cards: &str) -> (Game, Transiti
     let mut settings = config();
     settings.small_blind = 50;
     settings.big_blind = BIG_BLIND;
-    settings.initial_stack = 10_000;
+    settings.initial_chips = 10_000;
     fixture_with_config(&settings, stacks, button, first_cards)
 }
 

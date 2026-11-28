@@ -421,11 +421,11 @@ impl Game {
         };
         let mut game = Self {
             config: config.clone(),
-            table_chips: Chips::from(player_count) * config.initial_stack,
+            table_chips: Chips::from(player_count) * config.initial_chips,
             wait_for_host,
             settlement: None,
             rng,
-            players: vec![Player::new(config.initial_stack); count],
+            players: vec![Player::new(config.initial_chips); count],
             hand_id: 1,
             attempt_id: 1,
             button,
@@ -953,7 +953,7 @@ impl Game {
     fn record_chip_balances(&mut self) -> Result<(), GameError> {
         for player in &mut self.players {
             if self.wait_for_host && player.stack == 0 {
-                let refill = self.config.initial_stack;
+                let refill = self.config.initial_chips;
                 self.table_chips = self
                     .table_chips
                     .checked_add(refill)

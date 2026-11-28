@@ -6,6 +6,6 @@
   "chip_unit": 1,
   "small_blind": 10,
   "big_blind": 20,
-  "initial_stack": 5000,
+  "initial_chips": 5000,
   "action_timeout_seconds": 60
 }

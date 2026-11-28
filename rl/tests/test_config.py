@@ -18,11 +18,11 @@ def test_config_snapshot_and_explicit_path(tmp_path: Path) -> None:
     path = tmp_path / "game.json"
     path.write_text(json.dumps(settings))
     original = load_config(path)
-    settings["initial_stack"] = 2000
+    settings["initial_chips"] = 2000
     settings["big_blind"] = 10
     settings["small_blind"] = 5
     path.write_text(json.dumps(settings))
-    assert original["initial_stack"] == 5000
+    assert original["initial_chips"] == 5000
     assert load_config(path) == settings
 
 

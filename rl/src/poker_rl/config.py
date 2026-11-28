@@ -14,7 +14,7 @@ class GameConfig(TypedDict):
     chip_unit: int
     small_blind: int
     big_blind: int
-    initial_stack: int
+    initial_chips: int
     action_timeout_seconds: int
 
 

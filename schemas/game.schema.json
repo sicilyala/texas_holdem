@@ -46,7 +46,7 @@
           "type": "integer",
           "minimum": 1
         },
-        "initial_stack": {
+        "initial_chips": {
           "type": "integer",
           "minimum": 1
         },
@@ -63,7 +63,7 @@
         "chip_unit",
         "small_blind",
         "big_blind",
-        "initial_stack",
+        "initial_chips",
         "action_timeout_seconds"
       ],
       "additionalProperties": false
