@@ -20,12 +20,13 @@
 - Repo architecture and tool chains: `README.md`, do not edit it.
 - Workflows
   - `script/README.md` describes all user workflows.
-  - `script/crates`: pure Rust workflows
-  - `script/rl`: pure Python workflows
-  - `script/web`: pure web workflows
+  - `script/crates`: Rust workflows
+  - `script/rl`: Python workflows
+  - `script/web`: web workflows
   - `script/orchestra`: workflows across different modules and languages
 - Documents
-  - Game rules: `docs/rule`
+  - Game rules: `docs/rule/TEXAS_HOLDEM_RULES.zh-CN.md`
+  - Bot baseline strategy: `docs/rule/BOT_STRATEGY.zh-CN.md`
 
 ## Coding Scope Limits
 

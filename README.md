@@ -4,10 +4,12 @@ Polyglot monorepo for a Texas Hold'em game engine, server, web UI, and reinforce
 
 ## Architecture
 
-- `crates/poker-core`: Pure Rust game engine library (single source of truth for rules and state).
-- `crates/poker-server`: Rust + Axum + Tokio authoritative HTTP/WebSocket server.
-- `crates/poker-python`: PyO3 + maturin native Python bindings (`poker_engine`) over `poker-core`.
-- `web/`: TypeScript + React + Vite frontend communicating with `poker-server`.
+- `crates`: Rust modules.
+  - `crates/poker-core`: Game engine library, single source of truth for rules and state.
+  - `crates/poker-agent`: Bot playing strategies. 
+  - `crates/poker-server`: HTTP/WebSocket server, encapsulated for `web`.
+  - `crates/poker-python`: encapsulated for `rl`.
+- `web/`: TypeScript + React + Vite frontend UI module, communicating with `poker-server`.
 - `rl/`: Python RL project.
 - `schemas/`: Cross-language JSON schemas.
 
