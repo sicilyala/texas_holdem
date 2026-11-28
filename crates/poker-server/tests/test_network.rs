@@ -588,10 +588,24 @@ async fn test_bots_fill_empty_seats_and_restart_archives_unfinished_hand() {
             .count(),
         4
     );
-    if view["game"]["actor"] != 0 {
+    // A selective policy can let every bot fold before the host acts.
+    // Deal the next hand in that case rather than waiting for a nonexistent turn.
+    let mut redeals = 0;
+    while view["game"]["actor"] != 0 {
+        if view["status"] == "between_hands" {
+            redeals += 1;
+            assert!(redeals <= 8, "host did not receive a turn within one orbit");
+            let (status, _) = server.http(
+                "POST", &format!("{route}/restart"), Some(token),
+                json!({"request_id":format!("await-host-{redeals}"), "state_version":view["state_version"]}),
+            ).await;
+            assert_eq!(status, 200);
+        }
+        let version = view["state_version"].as_u64().unwrap();
         loop {
-            view = receive(&mut socket, "snapshot").await["view"].clone();
-            if view["game"]["actor"] == 0 {
+            let next = receive(&mut socket, "snapshot").await["view"].clone();
+            if next["state_version"].as_u64().unwrap() > version {
+                view = next;
                 break;
             }
         }

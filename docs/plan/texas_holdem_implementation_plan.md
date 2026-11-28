@@ -5,6 +5,8 @@
 > 建议保存位置：项目根目录 `docs/implementation_plan.md`。  
 > 实施目标：先建立可重复构建、可独立开发、可验证跨语言调用的工程基础；随后实现游戏规则、交互界面与强化学习。
 
+> 当前结构补充（2026-11-28）：Bot 策略已提取到 `crates/poker-agent`，Server 通过 `poker_agent::choose` 调用。下文 workspace 初始化示例保留原方案；当前成员和依赖以根 `Cargo.toml` 为准。
+
 ## 1. 设计决策与范围
 
 采用多语言单仓库（Polyglot Monorepo）：一个 Git 仓库，三个语言依赖系统，一个跨语言命令入口。不要求同时安装三套完整环境才能开发某个模块。

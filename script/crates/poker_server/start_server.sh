@@ -61,7 +61,7 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 
 source_files() {
-	find crates/poker-core crates/poker-server -type f \
+	find crates/poker-core crates/poker-agent crates/poker-server -type f \
 		\( -name '*.rs' -o -name 'Cargo.toml' \) "$@"
 	find Cargo.toml Cargo.lock "$config_path" -type f "$@" 2>/dev/null || true
 }

@@ -3,8 +3,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use axum::http::StatusCode;
-use poker_core::{Action, ActionSpec, Game, GameError, Transition};
-use rand::Rng;
+use poker_core::{Game, GameError, Transition};
 use serde_json::{Value, json};
 use tokio::sync::broadcast;
 use tokio::time::Instant;
@@ -522,8 +521,8 @@ impl Service {
         let game = table.game.as_ref().ok_or_else(Failure::internal)?;
         let seat = game.actor().ok_or_else(Failure::internal)?;
         if table.tokens[seat].is_none() && table.deadline.is_some_and(|d| Instant::now() < d.at) {
-            let action =
-                bot_action(&game.observation(seat).legal_actions).ok_or_else(Failure::internal)?;
+            let action = poker_agent::choose(&game.observation(seat), &self.0.config)
+                .ok_or_else(Failure::internal)?;
             self.act(&room, &mut table, |game| game.step(seat, action), None)
         } else {
             self.act(&room, &mut table, Game::timeout, None)
@@ -554,28 +553,10 @@ impl Service {
     }
 }
 
-fn bot_action(legal: &[ActionSpec]) -> Option<Action> {
-    if legal.is_empty() {
-        return None;
-    }
-    let mut rng = rand::rng();
-    Some(match legal[rng.random_range(0..legal.len())] {
-        ActionSpec::Fold => Action::Fold,
-        ActionSpec::Check => Action::Check,
-        ActionSpec::Call { .. } => Action::Call,
-        ActionSpec::BetTo { min_to, max_to } => Action::BetTo {
-            amount: rng.random_range(min_to..=max_to),
-        },
-        ActionSpec::RaiseTo { min_to, max_to } => Action::RaiseTo {
-            amount: rng.random_range(min_to..=max_to),
-        },
-        ActionSpec::AllIn { .. } => Action::AllIn,
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use poker_core::Action;
     fn config() -> poker_core::GameConfig {
         poker_core::GameConfig::from_json(include_str!("../../../config/game.json")).unwrap()
     }
@@ -799,26 +780,6 @@ mod tests {
         assert_eq!(recovery.views[0]["status"], "active");
         assert_eq!(recovery.views[0]["game"], json!(saved));
         assert!(recovery.events.is_empty());
-    }
-
-    #[test]
-    fn test_bot_uses_only_the_current_amount_range() {
-        for _ in 0..100 {
-            let legal = [ActionSpec::BetTo {
-                min_to: 100,
-                max_to: 110,
-            }];
-            assert!(matches!(
-                bot_action(&legal),
-                Some(Action::BetTo { amount: 100..=110 })
-            ));
-            let legal = [ActionSpec::RaiseTo {
-                min_to: 320,
-                max_to: 320,
-            }];
-            assert_eq!(bot_action(&legal), Some(Action::RaiseTo { amount: 320 }));
-        }
-        assert!(bot_action(&[]).is_none());
     }
 
     #[tokio::test(start_paused = true)]

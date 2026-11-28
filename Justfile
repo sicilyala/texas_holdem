@@ -39,12 +39,12 @@ rebuild-train:
 # Check, test, and build
 check:
     cargo fmt --all -- --check
-    cargo clippy --locked -p poker-core -p poker-server --all-targets -- -D warnings
+    cargo clippy --locked -p poker-core -p poker-agent -p poker-server --all-targets -- -D warnings
     npm --prefix web run check
     cd rl && uv run --locked --no-sync ruff check src tests
 
 test:
-    cargo test --locked -p poker-core -p poker-server
+    cargo test --locked -p poker-core -p poker-agent -p poker-server
     cd rl && uv run --locked --no-sync pytest
 
 build:

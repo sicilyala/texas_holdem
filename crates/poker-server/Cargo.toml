@@ -6,6 +6,7 @@ edition.workspace = true
 [dependencies]
 axum = { version = "0.8", features = ["ws"] }
 poker-core.workspace = true
+poker-agent.workspace = true
 rand = "0.9"
 rusqlite = { version = "0.37", features = ["bundled"] }
 serde.workspace = true

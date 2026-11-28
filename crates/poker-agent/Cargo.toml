@@ -1,0 +1,8 @@
+[package]
+name = "poker-agent"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+poker-core.workspace = true
+rand = "0.9"
